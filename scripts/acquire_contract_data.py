@@ -13,6 +13,7 @@ Usage (from project root with .venv active):
     python scripts/acquire_contract_data.py
     python scripts/acquire_contract_data.py --assets gold wti --lookback_years 2
     python scripts/acquire_contract_data.py --assets gold --no-overwrite
+    python scripts/acquire_contract_data.py --end 2026-12-04
 
 See ADR-001 for the contract vs. continuous data architecture decision.
 See Architecture Section 8.1 for ticker convention documentation.
@@ -29,6 +30,7 @@ project_root = Path(__file__).parent.parent
 sys.path.insert(0, str(project_root))  # noqa: E402
 
 import yfinance as yf  # noqa: E402
+from _acquire_utils import drop_on_or_after, parse_end_date  # noqa: E402
 
 logging.basicConfig(
     level=logging.INFO,
@@ -148,6 +150,7 @@ def acquire_asset_contracts(
     lookback_years: int = 3,
     overwrite: bool = True,
     min_bars: int = 5,
+    end: datetime.date | None = None,
 ) -> dict[str, str]:
     """Download all contracts for a single asset.
 
@@ -156,6 +159,8 @@ def acquire_asset_contracts(
         lookback_years: Years of contract history to cover.
         overwrite: If False, skip tickers that already have a CSV file.
         min_bars: Minimum bars required to save a contract. Fewer = discarded.
+        end: Exclusive end date. Rows dated on or after it are dropped after
+            download. None = no cut.
 
     Returns:
         Dict mapping canonical_ticker -> status string.
@@ -189,6 +194,18 @@ def acquire_asset_contracts(
         try:
             ticker_obj = yf.Ticker(yf_ticker)
             df = ticker_obj.history(period="max")
+
+            if end is not None and not df.empty:
+                df, n_dropped = drop_on_or_after(df, end)
+                last_kept = "none" if df.empty else df.index.max().strftime("%Y-%m-%d")
+                logger.info(
+                    "  %s (yf: %s): --end %s dropped %d row(s); last date kept %s",
+                    canonical_ticker,
+                    yf_ticker,
+                    end,
+                    n_dropped,
+                    last_kept,
+                )
 
             if df.empty or len(df) < min_bars:
                 results[canonical_ticker] = f"no data ({len(df)} bars)"
@@ -233,6 +250,7 @@ def acquire_all(
     assets: list[str] | None = None,
     lookback_years: int = 3,
     overwrite: bool = True,
+    end: datetime.date | None = None,
 ) -> None:
     """Download contract data for all configured assets.
 
@@ -240,6 +258,8 @@ def acquire_all(
         assets: List of asset identifiers to acquire. Defaults to all 6.
         lookback_years: Years of contract history to cover per asset.
         overwrite: If False, skip assets/contracts that already have CSV files.
+        end: Exclusive end date. Rows dated on or after it are dropped after
+            download. None = no cut.
     """
     if assets is None:
         assets = list(ASSET_CONFIGS.keys())
@@ -255,7 +275,7 @@ def acquire_all(
             )
             continue
         all_results[asset] = acquire_asset_contracts(
-            asset, lookback_years=lookback_years, overwrite=overwrite
+            asset, lookback_years=lookback_years, overwrite=overwrite, end=end
         )
 
     print("\n" + "=" * 70)
@@ -265,6 +285,10 @@ def acquire_all(
         ok = sum(1 for s in results.values() if s.startswith("OK"))
         total = len(results)
         print(f"  {asset:<14}  {ok:>3}/{total} contracts downloaded")
+    if end is not None:
+        print(f"  --end: {end} (exclusive)")
+    else:
+        print("  --end: none")
     print("=" * 70)
     print(f"\nData written to: {RAW_CONTRACTS_DIR}")
     print("Next: run ContractDataLoader.load_curve() in the dashboard.")
@@ -294,10 +318,21 @@ if __name__ == "__main__":
         action="store_true",
         help="Skip contracts that already have CSV files.",
     )
+    parser.add_argument(
+        "--end",
+        type=parse_end_date,
+        default=None,
+        metavar="YYYY-MM-DD",
+        help=(
+            "Exclusive end date: rows dated on or after it are dropped after "
+            "download. Default: no cut."
+        ),
+    )
     args = parser.parse_args()
 
     acquire_all(
         assets=args.assets,
         lookback_years=args.lookback_years,
         overwrite=not args.no_overwrite,
+        end=args.end,
     )

@@ -6,6 +6,7 @@ before running the dashboard.
 
 Usage (from project root, with .venv active):
     python scripts/acquire_data.py
+    python scripts/acquire_data.py --end 2026-12-04
 
 Data is NOT back-adjusted (auto_adjust=False). This is deliberate:
 - The platform uses raw continuous series for signal research (ADR-001)
@@ -20,6 +21,7 @@ See ADR-001 for the continuous vs. contract-level data architecture decision.
 
 from __future__ import annotations
 
+import datetime
 import logging
 import sys
 from pathlib import Path
@@ -29,6 +31,7 @@ project_root = Path(__file__).parent.parent
 sys.path.insert(0, str(project_root))
 
 import yfinance as yf  # noqa: E402
+from _acquire_utils import drop_on_or_after, parse_end_date  # noqa: E402
 
 logging.basicConfig(
     level=logging.INFO,
@@ -55,6 +58,7 @@ def acquire_all(
     start: str = DEFAULT_START,
     assets: dict[str, dict] | None = None,
     overwrite: bool = True,
+    end: datetime.date | None = None,
 ) -> None:
     """Download continuous futures data for all configured assets.
 
@@ -63,6 +67,8 @@ def acquire_all(
         assets: Asset configuration dict. Defaults to all 6 Phase 1 assets.
         overwrite: If True, overwrite existing CSV files. If False, skip
             assets that already have a CSV file.
+        end: Exclusive end date. Rows dated on or after it are dropped after
+            download. None = no cut.
     """
     if assets is None:
         assets = ASSETS
@@ -116,6 +122,24 @@ def acquire_all(
             if hasattr(df.columns, "levels"):
                 df.columns = df.columns.droplevel(1)
 
+            if end is not None:
+                df, n_dropped = drop_on_or_after(df, end)
+                if df.empty:
+                    results[asset_name] = "FAILED - no rows before --end"
+                    logger.warning(
+                        "  %s: no rows before --end %s; CSV not written",
+                        asset_name,
+                        end,
+                    )
+                    continue
+                logger.info(
+                    "  %s: --end %s dropped %d row(s); last date kept %s",
+                    asset_name,
+                    end,
+                    n_dropped,
+                    df.index.max().strftime("%Y-%m-%d"),
+                )
+
             df.to_csv(output_path)
             logger.info(
                 "  %s: %d bars (%s to %s) → %s",
@@ -137,6 +161,10 @@ def acquire_all(
     print("=" * 60)
     for asset_name, status in results.items():
         print(f"  {asset_name:<14}  {status}")
+    if end is not None:
+        print(f"  --end: {end} (exclusive)")
+    else:
+        print("  --end: none")
     print("=" * 60)
 
     successful = sum(1 for s in results.values() if s.startswith("OK"))
@@ -172,6 +200,16 @@ if __name__ == "__main__":
         action="store_true",
         help="Skip assets that already have a CSV file.",
     )
+    parser.add_argument(
+        "--end",
+        type=parse_end_date,
+        default=None,
+        metavar="YYYY-MM-DD",
+        help=(
+            "Exclusive end date: rows dated on or after it are dropped after "
+            "download. Default: no cut."
+        ),
+    )
     args = parser.parse_args()
 
     selected = {k: ASSETS[k] for k in args.assets} if args.assets else None
@@ -180,4 +218,5 @@ if __name__ == "__main__":
         start=args.start,
         assets=selected,
         overwrite=not args.no_overwrite,
+        end=args.end,
     )
