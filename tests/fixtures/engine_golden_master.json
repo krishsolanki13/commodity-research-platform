@@ -1,14 +1,14 @@
 {
-  "description": "Golden master for EMA 50/200 on full Gold history. Regenerated after data refresh to 2026-09-07. Engine behavior unchanged — first 5 trades stable.",
+  "description": "Golden master for EMA 50/200 on full Gold history. Regenerated after the data refresh to 2026-12-03. The Gold input history differs from the one behind the previous golden master (two dates, and values from 2020-05-29), so a replay through 2026-09-07 does not reproduce the previous values; the cause is not established. Source files on this test's import path changed since the previous refresh only by additive provenance fields. First 5 trades stable.",
   "asset": "gold",
   "strategy": "ema_crossover",
   "parameters": {
     "fast_period": 50,
     "slow_period": 200
   },
-  "data_end_date": "2026-09-07",
-  "n_trades": 21,
-  "final_equity": 1086092.4,
+  "data_end_date": "2026-12-03",
+  "n_trades": 22,
+  "final_equity": 1092917.6,
   "first_5_trade_pnls": [
     12759.3612,
     -10070.7933,
@@ -38,5 +38,5 @@
       "net_pnl": -1191.09
     }
   ],
-  "equity_checksum": "fd919bec3074e5a5"
+  "equity_checksum": "522d504774e0f873"
 }
