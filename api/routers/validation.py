@@ -8,10 +8,12 @@ Endpoints:
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import math
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException
 
@@ -23,6 +25,11 @@ from api.models import (
     WalkForwardFoldResponse,
 )
 from src.core.provenance import as_json_fields
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+
+    from src.validation.trials import StrategyBounds
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/validation", tags=["validation"])
@@ -67,6 +74,45 @@ def _safe(v: object) -> object:
     return v
 
 
+def _trial_catalog() -> Mapping[str, StrategyBounds]:
+    """Build the trial catalog from the strategy catalog.
+
+    Each strategy's declared parameter specs (kind / min / max) become the
+    inclusive numeric bounds the registry uses to flag out-of-range or
+    unknown-parameter configurations.
+    """
+    from api.routers.signals import STRATEGY_CATALOG  # noqa: PLC0415
+    from src.validation.trials import ParamBound, StrategyBounds  # noqa: PLC0415
+
+    catalog: dict[str, StrategyBounds] = {}
+    for strategy in STRATEGY_CATALOG:
+        bounds = {
+            spec.name: ParamBound(kind=spec.kind, minimum=spec.min, maximum=spec.max)
+            for spec in strategy.params_schema
+        }
+        catalog[strategy.name] = StrategyBounds(params=bounds)
+    return catalog
+
+
+def _ensure_manifest_hash(manifest: dict) -> str:
+    """Return the manifest self-hash, computing and storing it when absent.
+
+    A manifest built by build_trial_manifest already carries its
+    manifest_sha256 (the canonical hash of the manifest without that key). A
+    manifest assembled elsewhere may not; the hash is then computed over the
+    manifest as-is and stored so write_trial_set can read it back.
+    """
+    existing = manifest.get("manifest_sha256")
+    if isinstance(existing, str):
+        return existing
+    payload = json.dumps(
+        manifest, sort_keys=True, separators=(",", ":"), ensure_ascii=True
+    )
+    digest = hashlib.sha256(payload.encode("utf-8")).hexdigest()
+    manifest["manifest_sha256"] = digest
+    return digest
+
+
 # ── Background task ───────────────────────────────────────────────────────────
 
 
@@ -76,27 +122,37 @@ def _run_validation_task(
 ) -> None:
     """Background task: run walk-forward validation and persist results to disk."""
     from src.core.config import Config  # noqa: PLC0415
-    from src.validation.mlflow_client import get_trial_count  # noqa: PLC0415
+    from src.validation.trials import TrialRegistry, write_trial_set  # noqa: PLC0415
     from src.validation.walk_forward import WalkForwardValidator  # noqa: PLC0415
 
     _update(validation_run_id, "running")
     try:
         config = Config.load("config/")
-        n_trials = get_trial_count(request.asset, request.strategy_name)
+        catalog = _trial_catalog()
+        registry = TrialRegistry(config, catalog=catalog)
 
-        validator = WalkForwardValidator(config)
+        validator = WalkForwardValidator(config, trial_registry=registry)
         report = validator.validate(
             asset=request.asset,
             strategy_name=request.strategy_name,
             parameters=request.parameters,
             n_splits=request.n_splits,
             embargo_bars=request.embargo_bars,
-            n_trials=n_trials,
         )
 
         # Persist to disk before updating in-memory state (disk is authoritative)
         run_dir = _VALIDATION_DIR / validation_run_id
         run_dir.mkdir(parents=True, exist_ok=True)
+
+        # The trial-set manifest is written to its own file (never into the
+        # report JSON). The report records the file name and the returned hash.
+        manifest = getattr(report, "trial_set_manifest", None)
+        if manifest is not None:
+            _ensure_manifest_hash(manifest)
+            _, trial_set_sha256 = write_trial_set(manifest, run_dir)
+            report.trial_set_path = "trial_set.json"
+            report.trial_set_sha256 = trial_set_sha256
+
         _save_validation_report(report, run_dir)
 
         _update(validation_run_id, "complete", report=report)
@@ -167,6 +223,19 @@ def _save_validation_report(report: object, run_dir: Path) -> None:
         "dsr": _safe(report.dsr),
         "is_significant": report.is_significant,
         "dsr_threshold": report.dsr_threshold,
+        # Trial-set fields. The manifest itself is never written here.
+        "n_trials_raw": report.n_trials_raw,
+        "n_trials_distinct": report.n_trials_distinct,
+        "n_trials_unique": report.n_trials_unique,
+        "n_trials_effective": report.n_trials_effective,
+        "n_trials_invalid": report.n_trials_invalid,
+        "n_trials_legacy": report.n_trials_legacy,
+        "trial_sharpe_std": _safe(report.trial_sharpe_std),
+        "dsr_effective_n": _safe(report.dsr_effective_n),
+        "dsr_method": report.dsr_method,
+        "sharpe_se_method": report.sharpe_se_method,
+        "trial_set_path": report.trial_set_path,
+        "trial_set_sha256": report.trial_set_sha256,
         **as_json_fields(report),
     }
     (run_dir / "validation_report.json").write_text(
@@ -227,6 +296,18 @@ def _report_to_response(data: dict) -> ValidationReportResponse:
         git_sha=data.get("git_sha", "unknown"),
         dirty_flag=bool(data.get("dirty_flag", False)),
         package_versions=data.get("package_versions") or {},
+        # Trial-set fields (trial_set_path is intentionally not exposed).
+        n_trials_raw=data.get("n_trials_raw"),
+        n_trials_distinct=data.get("n_trials_distinct"),
+        n_trials_unique=data.get("n_trials_unique"),
+        n_trials_effective=data.get("n_trials_effective"),
+        n_trials_invalid=data.get("n_trials_invalid"),
+        n_trials_legacy=data.get("n_trials_legacy"),
+        trial_sharpe_std=data.get("trial_sharpe_std"),
+        dsr_effective_n=data.get("dsr_effective_n"),
+        dsr_method=data.get("dsr_method"),
+        sharpe_se_method=data.get("sharpe_se_method"),
+        trial_set_sha256=data.get("trial_set_sha256"),
     )
 
 
