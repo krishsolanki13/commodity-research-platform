@@ -3,9 +3,9 @@
 Reads finished strategy runs from an MLflow file store, collapses duplicate
 parameter configurations, flags legacy and out-of-bounds entries, and evaluates
 a trial set into distinct / unique / effective counts plus a hashed manifest.
-This module reads only: it never writes to the tracking store and never touches
-the network. The catalog types live here and this module does not import the
-public api package.
+It reads the tracking store and the run folders, writes nothing and never
+touches the network. The catalog types live here and this module does not
+import the public api package.
 """
 
 from __future__ import annotations
@@ -15,9 +15,9 @@ import json
 import math
 import os
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 import numpy as np
 import pandas as pd
@@ -69,6 +69,11 @@ class TrialConfig:
     key: str
     n_runs: int
     legacy: bool
+    run_names: tuple[str, ...] = ()
+    entry: str = "dead_band"
+    legacy_classes: Mapping = field(default_factory=dict)
+    shared_names: tuple[str, ...] = ()
+    legacy_reasons: Mapping = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -166,6 +171,22 @@ def _strategy_params(params: Mapping[str, Any]) -> dict[str, Any]:
     return result
 
 
+def _is_legacy(params: Mapping[str, Any]) -> bool:
+    """True when params carry a non-zero, non-NaN numeric signal_threshold."""
+    value = params.get("signal_threshold")
+    if value is None:
+        return False
+    if isinstance(value, bool):
+        return False
+    if not isinstance(value, int | float):
+        return False
+    if math.isnan(float(value)):
+        return False
+    if value == 0:
+        return False
+    return True
+
+
 def _validate_config(params: Mapping[str, Any], bounds: StrategyBounds) -> str | None:
     """Return the first invalidity reason by parameter name, or None when valid."""
     for name in sorted(params):
@@ -176,7 +197,7 @@ def _validate_config(params: Mapping[str, Any], bounds: StrategyBounds) -> str |
         if bound.kind in ("int", "float"):
             if isinstance(value, bool) or not isinstance(value, int | float):
                 return f"not_numeric:{name}"
-            if (
+            if name != "signal_threshold" and (
                 bound.minimum is not None
                 and bound.maximum is not None
                 and (value < bound.minimum or value > bound.maximum)
@@ -275,6 +296,12 @@ class TrialRegistry:
         experiment_name = f"{self._prefix}_{asset}"
         runs = self._runs_for_experiment(experiment_name)
 
+        name_counts: dict[str, int] = {}
+        for run in runs:
+            if _is_finished(run) and _is_active(run):
+                rname = str(run.info.run_name)
+                name_counts[rname] = name_counts.get(rname, 0) + 1
+
         groups: dict[str, dict[str, Any]] = {}
         n_runs_raw = 0
         n_runs_kind_excluded = 0
@@ -292,12 +319,18 @@ class TrialRegistry:
 
             strat_params = _strategy_params(params)
             key = config_key(strat_params)
+            run_name = str(run.info.run_name)
             n_runs_raw += 1
             group = groups.get(key)
             if group is None:
-                groups[key] = {"params": strat_params, "n_runs": 1}
+                groups[key] = {
+                    "params": strat_params,
+                    "n_runs": 1,
+                    "run_name_list": [run_name],
+                }
             else:
                 group["n_runs"] += 1
+                group["run_name_list"].append(run_name)
 
         catalog = self._catalog
         if catalog is not None and strategy_name not in catalog:
@@ -309,11 +342,31 @@ class TrialRegistry:
         for key, group in groups.items():
             params = group["params"]
             n_runs = group["n_runs"]
-            legacy = "signal_threshold" in params
+            legacy = _is_legacy(params)
             reason = _validate_config(params, bounds) if bounds is not None else None
+
+            if legacy:
+                run_name_list: list[str] = group["run_name_list"]
+                run_names = tuple(sorted(run_name_list))
+                shared_names = tuple(
+                    sorted(
+                        {name for name in run_name_list if name_counts.get(name, 0) > 1}
+                    )
+                )
+            else:
+                run_names = ()
+                shared_names = ()
+
             if reason is None:
                 configs.append(
-                    TrialConfig(params=params, key=key, n_runs=n_runs, legacy=legacy)
+                    TrialConfig(
+                        params=params,
+                        key=key,
+                        n_runs=n_runs,
+                        legacy=legacy,
+                        run_names=run_names,
+                        shared_names=shared_names,
+                    )
                 )
             else:
                 invalid.append(
@@ -337,17 +390,263 @@ class TrialRegistry:
         return list(self.read(asset, strategy_name).configs)
 
 
+# ── Stored position classification ──────────────────────────────────────────
+
+_GOLD_MARGIN = 5
+
+
+class StoredComparison(NamedTuple):
+    """Result of comparing stored positions against two replays."""
+
+    label: str
+    reason: str
+    diffs_dead_band: int | None
+    diffs_zero: int | None
+
+
+def _day_index(index: Any) -> pd.DatetimeIndex:
+    """Convert to timezone-naive normalized calendar-day DatetimeIndex."""
+    idx = pd.DatetimeIndex(index)
+    if idx.tz is not None:
+        idx = idx.tz_convert("UTC").tz_localize(None)
+    return idx.normalize()
+
+
+def classify_stored_positions(
+    stored: pd.Series,
+    dead_band: pd.Series,
+    zero: pd.Series,
+    asset: str = "",
+    shared_id: bool = False,
+) -> StoredComparison:
+    """Compare stored positions against two replays and return a classification."""
+    stored_days = _day_index(stored.index)
+    dead = pd.Series(dead_band.to_numpy(), index=_day_index(dead_band.index))
+    flat = pd.Series(zero.to_numpy(), index=_day_index(zero.index))
+    dead = dead[~dead.index.duplicated(keep="last")]
+    flat = flat[~flat.index.duplicated(keep="last")]
+
+    label = "NEITHER"
+    reason = ""
+    diffs_dead: int | None = None
+    diffs_zero_val: int | None = None
+
+    if not (stored_days.isin(dead.index).all() and stored_days.isin(flat.index).all()):
+        reason = "stored_dates_not_in_replay"
+    else:
+        stored_value = np.nan_to_num(stored.to_numpy(dtype=float))
+        dead_value = dead.loc[stored_days].to_numpy(dtype=float)
+        zero_value = flat.loc[stored_days].to_numpy(dtype=float)
+        stored_sign = np.sign(stored_value)
+        dead_sign = np.sign(dead_value)
+        zero_sign = np.sign(zero_value)
+
+        b = int((stored_sign != dead_sign).sum())
+        z = int((stored_sign != zero_sign).sum())
+        diffs_dead = b
+        diffs_zero_val = z
+
+        if b == 0 and z == 0:
+            label = "BOTH"
+        elif str(asset).lower() == "gold":
+            if _GOLD_MARGIN * z <= b:
+                label = "LABEL"
+            elif _GOLD_MARGIN * b <= z:
+                label = "APPLIED"
+        else:
+            if z == 0:
+                label = "LABEL"
+            elif b == 0:
+                label = "APPLIED"
+
+    if label == "NEITHER" and shared_id:
+        label = "UNVERIFIED"
+        reason = "SHARED_ID"
+
+    return StoredComparison(
+        label=label,
+        reason=reason,
+        diffs_dead_band=diffs_dead,
+        diffs_zero=diffs_zero_val,
+    )
+
+
 # ── T-8 Position construction ───────────────────────────────────────────────────
 
 
 def _positions_for(
-    strategy_name: str, params: Mapping[str, Any], raw_signal: pd.Series
+    strategy_name: str,
+    params: Mapping[str, Any],
+    raw_signal: pd.Series,
+    threshold: float | None = None,
 ) -> pd.Series:
     """Discretise a raw signal into a position series using the flat-zone width."""
     _ = strategy_name
-    return PositionSignalConstructor().build(
-        raw_signal, threshold=float(params.get("signal_threshold", 0.0))
+    t = (
+        float(threshold)
+        if threshold is not None
+        else float(params.get("signal_threshold", 0.0))
     )
+    return PositionSignalConstructor().build(raw_signal, threshold=t)
+
+
+# ── Executed positions (does not call _positions_for) ────────────────────────
+
+
+def _executed_positions(
+    asset: str,
+    strategy_name: str,
+    params: Mapping[str, Any],
+    ohlcv: pd.DataFrame,
+    config: Any,
+    threshold: float,
+) -> pd.Series:
+    """Build positions directly via PositionSignalConstructor without _positions_for."""
+    indicators, signal_gen = build_pipeline_components(
+        strategy_name=strategy_name, parameters=dict(params), config=config
+    )
+    if indicators:
+        feature_frame = FeaturePipeline(indicators).compute(ohlcv, asset=asset)
+    else:
+        feature_frame = FeatureFrame(ohlcv, feature_specs=[], asset=asset)
+    raw_signal = signal_gen.generate(feature_frame)
+    positions = PositionSignalConstructor().build(
+        raw_signal, threshold=float(threshold)
+    )
+    backtester = VectorizedBacktester(
+        asset=asset,
+        strategy_name=strategy_name,
+        signal_name=signal_gen.name,
+        config=config,
+        parameters=dict(params),
+    )
+    result = backtester.run(positions, ohlcv)
+    return result.positions
+
+
+# ── Stored position reader ──────────────────────────────────────────────────
+
+
+def _read_stored_positions(config: Any, run_name: str) -> pd.Series | None:
+    """Return the stored position series for a run, or None on any failure."""
+    try:
+        paths = getattr(config, "paths", None)
+        if paths is None:
+            return None
+        runs_dir = paths.get("runs")
+        if runs_dir is None:
+            return None
+        path = Path(runs_dir) / run_name / "positions.parquet"
+        if not path.is_file():
+            return None
+        return pd.read_parquet(path)["position"]
+    except Exception:  # noqa: BLE001
+        return None
+
+
+# ── Legacy config expansion ─────────────────────────────────────────────────
+
+
+def _expand_legacy(
+    config_list: list,
+    asset: str,
+    strategy_name: str,
+    ohlcv: pd.DataFrame,
+    config: Any,
+) -> list:
+    """Expand legacy configs with run_names into entry-specific TrialConfigs."""
+    result: list = []
+    for trial_config in config_list:
+        if not trial_config.legacy or not trial_config.run_names:
+            result.append(trial_config)
+            continue
+
+        # Read stored positions once per distinct run name
+        distinct_names = set(trial_config.run_names)
+        stored_by_name: dict[str, pd.Series | None] = {}
+        for name in distinct_names:
+            stored_by_name[name] = _read_stored_positions(config, name)
+
+        readable = {name: s for name, s in stored_by_name.items() if s is not None}
+
+        # Compute both replays when at least one stored series is readable
+        dead_band_replay: pd.Series | None = None
+        zero_replay: pd.Series | None = None
+        replay_error = False
+        if readable:
+            try:
+                dead_band_replay = _executed_positions(
+                    asset,
+                    strategy_name,
+                    trial_config.params,
+                    ohlcv,
+                    config,
+                    float(trial_config.params["signal_threshold"]),
+                )
+                zero_replay = _executed_positions(
+                    asset, strategy_name, trial_config.params, ohlcv, config, 0.0
+                )
+            except Exception:  # noqa: BLE001
+                replay_error = True
+
+        # Classify each occurrence in run_names
+        rows_dead: list[tuple[str, str]] = []
+        rows_zero: list[tuple[str, str]] = []
+
+        for name in trial_config.run_names:
+            series = stored_by_name.get(name)
+            if series is None:
+                lbl, rsn = "UNVERIFIED", "NO_ARTIFACT"
+            elif replay_error or dead_band_replay is None:
+                lbl, rsn = "UNVERIFIED", "NOT_REPLAYABLE"
+            else:
+                shared_id = name in trial_config.shared_names
+                comparison = classify_stored_positions(
+                    series,
+                    dead_band_replay,
+                    zero_replay,
+                    asset=asset,
+                    shared_id=shared_id,
+                )
+                lbl = comparison.label
+                rsn = comparison.reason
+
+            if lbl == "LABEL":
+                rows_zero.append((lbl, rsn))
+            else:
+                rows_dead.append((lbl, rsn))
+
+        # Build one TrialConfig per entry that has at least one row
+        for entry, rows in (("dead_band", rows_dead), ("zero", rows_zero)):
+            if not rows:
+                continue
+            legacy_classes: dict[str, int] = {}
+            legacy_reasons: dict[str, int] = {}
+            for lbl, rsn in rows:
+                legacy_classes[lbl] = legacy_classes.get(lbl, 0) + 1
+                if lbl == "UNVERIFIED" and rsn:
+                    legacy_reasons[rsn] = legacy_reasons.get(rsn, 0) + 1
+
+            new_key = (
+                trial_config.key
+                if entry == "dead_band"
+                else trial_config.key + "|entry=zero"
+            )
+            result.append(
+                TrialConfig(
+                    params=trial_config.params,
+                    key=new_key,
+                    n_runs=len(rows),
+                    legacy=True,
+                    run_names=trial_config.run_names,
+                    shared_names=trial_config.shared_names,
+                    entry=entry,
+                    legacy_classes=legacy_classes,
+                    legacy_reasons=legacy_reasons,
+                )
+            )
+
+    return result
 
 
 # ── T-9 Backtest returns ─────────────────────────────────────────────────────────
@@ -360,6 +659,7 @@ def backtest_returns(
     ohlcv: pd.DataFrame,
     config: Any,
     sizer: Any | None = None,
+    threshold: Any = None,
 ) -> tuple[pd.Series, pd.Series]:
     """Run one configuration and return its daily returns and position series."""
     indicators, signal_gen = build_pipeline_components(
@@ -371,7 +671,7 @@ def backtest_returns(
         feature_frame = FeatureFrame(ohlcv, feature_specs=[], asset=asset)
 
     raw_signal = signal_gen.generate(feature_frame)
-    positions = _positions_for(strategy_name, params, raw_signal)
+    positions = _positions_for(strategy_name, params, raw_signal, threshold)
 
     if sizer is not None:
         backtester = VectorizedBacktester(
@@ -411,6 +711,9 @@ class TrialResult:
     position_hash: str
     duplicate_of: str | None
     flat: bool
+    entry: str = "dead_band"
+    legacy_classes: Mapping = field(default_factory=dict)
+    legacy_reasons: Mapping = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -478,9 +781,12 @@ def evaluate_trials(
                 params=dict(tested_params),
                 key=tested_key,
                 n_runs=0,
-                legacy="signal_threshold" in tested_params,
+                legacy=_is_legacy(tested_params),
             )
         )
+
+    pending = _expand_legacy(pending, asset, strategy_name, ohlcv, config)
+
     pending.sort(key=lambda item: item.key)
 
     invalid_entries = [
@@ -499,9 +805,17 @@ def evaluate_trials(
     tested_returns: Any = None
 
     for trial in pending:
+        # Entry "zero" is evaluated with threshold 0.0; every other entry as normal
+        trial_threshold = 0.0 if trial.entry == "zero" else None
         try:
             trial_returns, positions = backtest_returns(
-                asset, strategy_name, trial.params, ohlcv, config, sizer=sizer
+                asset,
+                strategy_name,
+                trial.params,
+                ohlcv,
+                config,
+                sizer=sizer,
+                threshold=trial_threshold,
             )
         except Exception as exc:  # noqa: BLE001
             if trial.key == tested_key:
@@ -532,6 +846,9 @@ def evaluate_trials(
                 position_hash=position_hash,
                 duplicate_of=duplicate_of,
                 flat=flat,
+                entry=trial.entry,
+                legacy_classes=dict(trial.legacy_classes),
+                legacy_reasons=dict(trial.legacy_reasons),
             )
         )
         returns_by_key[trial.key] = trial_returns
@@ -656,6 +973,9 @@ def build_trial_manifest(
             "legacy": item.legacy,
             "duplicate_of": item.duplicate_of,
             "flat": item.flat,
+            "entry": item.entry,
+            "legacy_classes": dict(item.legacy_classes),
+            "legacy_reasons": dict(item.legacy_reasons),
         }
         for item in trials_sorted
     ]

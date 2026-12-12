@@ -367,6 +367,7 @@ class WalkForwardValidator:
         from src.validation.trials import (  # noqa: PLC0415
             TrialResult,
             TrialSet,
+            _is_legacy,
             _position_hash,
             _sharpe,
             config_key,
@@ -374,7 +375,7 @@ class WalkForwardValidator:
 
         key = config_key(parameters)
         sharpe_value, flat = _sharpe(returns, 252.0)
-        legacy = "signal_threshold" in parameters
+        legacy = _is_legacy(parameters)
         trial = TrialResult(
             key=key,
             params=dict(parameters),
