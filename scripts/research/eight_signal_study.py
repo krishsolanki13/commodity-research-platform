@@ -425,7 +425,6 @@ def _validate_winner(
                     parameters=params,
                     n_splits=n_splits,
                     embargo_bars=10,
-                    n_trials=n_trials,
                 )
                 extra_dsr = None
                 extra_sig = None
