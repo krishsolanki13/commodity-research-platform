@@ -29,7 +29,11 @@ from src.backtesting.pipeline_builder import build_pipeline_components
 from src.research.feature_frame import FeatureFrame
 from src.research.pipeline import FeaturePipeline
 from src.signal.position import PositionSignalConstructor
-from src.validation.inference import effective_trials
+from src.validation.inference import (
+    effective_trials,
+    probabilistic_sharpe_ratio,
+    sharpe_se,
+)
 
 
 class TrialRegistryError(RuntimeError):
@@ -942,6 +946,87 @@ def _manifest_hash(manifest: Mapping[str, Any]) -> str:
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
+def trial_costs(config: Any, asset: str) -> dict[str, float]:
+    """Return the cost inputs the backtesting engine reads for one asset.
+
+    The names and the configuration entries are the ones the engine uses to
+    build its cost model and to size a contract.
+    """
+    return {
+        "default_commission_usd": float(config.costs["default_commission_usd"]),
+        "default_slippage_ticks": float(config.costs["default_slippage_ticks"]),
+        "tick_value": float(config.assets[asset]["tick_value"]),
+        "contract_multiplier": float(config.assets[asset]["contract_multiplier"]),
+    }
+
+
+def describe_sizer(sizer: Any, config: Any) -> dict[str, Any]:
+    """Describe the position sizer a backtest uses, as a plain dictionary.
+
+    None stands for the engine's default fixed-notional sizer built from the
+    configuration. The sizing classes expose no description of their own, so
+    the notional and the volatility-scaling limits are read from their
+    attributes.
+    """
+    from src.backtesting.sizing import (  # noqa: PLC0415
+        FixedNotionalSizer,
+        VolatilityScaledSizer,
+    )
+
+    if sizer is None:
+        return {
+            "class": "FixedNotionalSizer",
+            "notional_usd": float(config.sizing["fixed_notional_usd"]),
+            "source": "engine default",
+        }
+    if isinstance(sizer, FixedNotionalSizer):
+        return {
+            "class": "FixedNotionalSizer",
+            "notional_usd": float(sizer._notional_usd),
+            "source": "argument",
+        }
+    if isinstance(sizer, VolatilityScaledSizer):
+        max_notional = sizer._max_notional
+        return {
+            "class": "VolatilityScaledSizer",
+            "target_annual_vol": float(sizer.target_annual_vol),
+            "lookback_days": int(sizer.lookback_days),
+            "vol_cap": float(sizer._vol_cap),
+            "min_notional": float(sizer._min_notional),
+            "max_notional": None if max_notional is None else float(max_notional),
+            "source": "argument",
+        }
+    return {"class": type(sizer).__name__, "source": "argument"}
+
+
+def _tested_statistics(
+    returns: Any, annual_factor: float, sr_benchmark: float
+) -> dict[str, Any] | None:
+    """Summarise the tested configuration's returns for a later recomputation.
+
+    Rows that are NaN are dropped first. The Sharpe ratio, its standard error,
+    the probabilistic Sharpe ratio against zero and the deflated Sharpe ratio
+    against sr_benchmark follow from these values with plain arithmetic.
+    """
+    if returns is None:
+        return None
+    clean = returns.dropna()
+    sharpe, _flat = _sharpe(clean, annual_factor)
+    return {
+        "n_returns": int(len(clean)),
+        "sharpe": sharpe,
+        "skewness": float(clean.skew()),
+        "excess_kurtosis": float(clean.kurtosis()),
+        "sharpe_se": sharpe_se(clean, annual_factor),
+        "psr": probabilistic_sharpe_ratio(
+            clean, sr_benchmark=0.0, annual_factor=annual_factor
+        ),
+        "dsr": probabilistic_sharpe_ratio(
+            clean, sr_benchmark=sr_benchmark, annual_factor=annual_factor
+        ),
+    }
+
+
 def build_trial_manifest(
     trial_set: TrialSet,
     window: Mapping[str, Any],
@@ -955,10 +1040,13 @@ def build_trial_manifest(
     sr_benchmark: float,
 ) -> dict:
     """Assemble the trial-set manifest and stamp its self-hash."""
+    sizer_repr: Any
     if sizer is None:
-        sizer_repr: str = "default"
+        sizer_repr = "default"
     elif isinstance(sizer, str):
         sizer_repr = sizer
+    elif isinstance(sizer, Mapping):
+        sizer_repr = dict(sizer)
     else:
         sizer_repr = type(sizer).__name__
 
@@ -1014,6 +1102,7 @@ def build_trial_manifest(
         "eigenvalues": list(trial_set.eigenvalues),
         "sr_benchmark": sr_benchmark,
         "dsr_method": dsr_method,
+        "tested": _tested_statistics(trial_set.returns, annual_factor, sr_benchmark),
         "trials": trials_payload,
         "invalid": invalid_payload,
         "code_sha": code_sha,

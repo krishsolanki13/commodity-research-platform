@@ -16,8 +16,8 @@ logger = logging.getLogger(__name__)
 def get_trial_count(asset: str, strategy_name: str) -> int:
     """Return the number of distinct configurations for this asset and strategy.
 
-    Kept for existing callers. The value feeds the Deflated Sharpe Ratio as the
-    number of effectively independent trials. Returns 1 on any failure so that
+    Kept for existing callers. The value counts distinct configurations before
+    duplicate position series are collapsed. Returns 1 on any failure so that
     no multiple-testing correction is applied when the store cannot be read.
     """
     try:
