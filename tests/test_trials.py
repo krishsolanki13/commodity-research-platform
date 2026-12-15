@@ -230,7 +230,7 @@ def test_registry_duplicates_collapse(tmp_path: Path) -> None:
 
 
 def test_registry_lists_invalid_configs(tmp_path: Path) -> None:
-    """Unknown params and out-of-range values are listed as invalid with a reason."""
+    """Unknown params and non-numeric values are listed as invalid with a reason."""
     from src.validation.trials import ParamBound, StrategyBounds, TrialRegistry
 
     uri = _store_uri(tmp_path)
@@ -243,7 +243,7 @@ def test_registry_lists_invalid_configs(tmp_path: Path) -> None:
         "ema_crossover",
         {"fast_period": 10, "slow_period": 50, "mystery": 5},
     )
-    _make_run(client, exp, "ema_crossover", {"fast_period": 1, "slow_period": 50})
+    _make_run(client, exp, "ema_crossover", {"fast_period": "abc", "slow_period": 50})
 
     catalog = {
         "ema_crossover": StrategyBounds(
@@ -265,10 +265,10 @@ def test_registry_lists_invalid_configs(tmp_path: Path) -> None:
     for reason in reasons:
         assert isinstance(reason, str)
         assert reason.startswith("unknown_parameter:") or reason.startswith(
-            "out_of_range:"
+            "not_numeric:"
         )
     assert any(r.startswith("unknown_parameter:") for r in reasons)
-    assert any(r.startswith("out_of_range:") for r in reasons)
+    assert any(r.startswith("not_numeric:") for r in reasons)
 
 
 def test_registry_marks_legacy_threshold(tmp_path: Path) -> None:

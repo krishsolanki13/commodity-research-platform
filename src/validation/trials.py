@@ -1,11 +1,13 @@
 """Trial registry and trial-set evaluation.
 
 Reads finished strategy runs from an MLflow file store, collapses duplicate
-parameter configurations, flags legacy and out-of-bounds entries, and evaluates
-a trial set into distinct / unique / effective counts plus a hashed manifest.
-It reads the tracking store and the run folders, writes nothing and never
-touches the network. The catalog types live here and this module does not
-import the public api package.
+parameter configurations, flags legacy entries and entries with an unknown
+parameter name or a non-numeric value, and evaluates a trial set into
+distinct / unique / effective counts plus a hashed manifest. It reads the
+tracking store and the run folders, writes nothing and never touches the
+network. Stored values are judged by name and type and never by the catalog's
+ranges. The catalog types live here and this module does not import the public
+api package.
 """
 
 from __future__ import annotations
@@ -192,21 +194,21 @@ def _is_legacy(params: Mapping[str, Any]) -> bool:
 
 
 def _validate_config(params: Mapping[str, Any], bounds: StrategyBounds) -> str | None:
-    """Return the first invalidity reason by parameter name, or None when valid."""
+    """Return the first invalidity reason by parameter name, or None when valid.
+
+    A stored configuration is judged by its parameter names and by the types of
+    its values. The catalog's minimum and maximum are not applied: a numeric value
+    outside them belongs to a configuration that was run, and it is a valid one.
+    """
     for name in sorted(params):
         value = params[name]
         if name not in bounds.params:
             return f"unknown_parameter:{name}"
         bound = bounds.params[name]
-        if bound.kind in ("int", "float"):
-            if isinstance(value, bool) or not isinstance(value, int | float):
-                return f"not_numeric:{name}"
-            if name != "signal_threshold" and (
-                bound.minimum is not None
-                and bound.maximum is not None
-                and (value < bound.minimum or value > bound.maximum)
-            ):
-                return f"out_of_range:{name}"
+        if bound.kind in ("int", "float") and (
+            isinstance(value, bool) or not isinstance(value, int | float)
+        ):
+            return f"not_numeric:{name}"
     return None
 
 
