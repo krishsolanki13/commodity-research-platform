@@ -949,10 +949,10 @@ class ValidationReport:
     overfitting_ratio: float  # Mean of fold.overfitting_ratio values
 
     # Statistical inference (Bailey & López de Prado 2012)
-    sharpe_se: float  # Standard error of observed in-sample Sharpe
+    sharpe_se: float  # Mertens (2002) standard error of the in-sample Sharpe
     psr: float  # PSR vs SR₀ = 0: P[true SR > 0]
-    n_trials: int  # Number of trials from MLflow (for DSR)
-    sr_benchmark: float  # E[max SR | n_trials] — DSR benchmark
+    n_trials: int  # Trial count used for DSR; holds n_trials_unique
+    sr_benchmark: float  # DSR benchmark, in annualised Sharpe units
     dsr: float  # DSR = PSR[sr_benchmark]: P[true SR > E[max SR]]
 
     # Summary
@@ -962,6 +962,28 @@ class ValidationReport:
     git_sha: str = "unknown"
     dirty_flag: bool = False
     package_versions: dict[str, str] = field(default_factory=dict)
+
+    # ── Trial-set counting ───────────────────────────────────────────────
+    # Populated from the evaluated trial set. All default to None so existing
+    # constructors (and legacy on-disk reports) keep working unchanged.
+    n_trials_raw: int | None = None  # finished runs behind the tested strategy
+    n_trials_distinct: int | None = None  # distinct parameter configurations
+    n_trials_unique: int | None = None  # configurations with unique positions
+    n_trials_effective: int | None = None  # effectively independent trials
+    n_trials_invalid: int | None = None  # configurations rejected by the catalog
+    n_trials_legacy: int | None = None  # configurations carrying a flat-zone width
+
+    trial_sharpe_std: float | None = None  # dispersion of unique trial Sharpes
+    dsr_effective_n: float | None = None  # DSR evaluated at the effective count
+
+    dsr_method: str | None = None  # "trial_dispersion" | "null_approx"
+    sharpe_se_method: str | None = None  # standard-error method label
+    trial_set_path: str | None = None  # file name of the persisted trial set
+    trial_set_sha256: str | None = None  # self-hash of the persisted trial set
+
+    # In-memory only — the manifest is persisted to its own file, never into
+    # validation_report.json.
+    trial_set_manifest: dict[str, Any] | None = None
 
 
 @dataclass

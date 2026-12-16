@@ -1,35 +1,38 @@
 """Statistical inference for Sharpe ratio estimation.
 
-All functions operate on daily return series. Sharpe ratios are annualized
-by multiplying by sqrt(252). Standard errors use the Newey-West approximation
-accounting for non-normality (skewness and excess kurtosis).
+All functions take daily returns. Sharpe ratios are annualised by sqrt(F)
+with F = 252. The standard error is the non-normality-adjusted standard error
+(Mertens 2002); assumes no serial correlation.
 """
 
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
+from dataclasses import dataclass
 
 import pandas as pd
 
 
 def sharpe_se(returns: pd.Series, annual_factor: float = 252.0) -> float:
-    """Compute the standard error of the annualized Sharpe ratio estimate.
+    """Compute the non-normality-adjusted standard error (Mertens 2002).
 
-    Uses the Newey-West approximation that accounts for non-normality.
-    For large T and normally distributed returns, SE ≈ sqrt(annual_factor/T).
+    Assumes no serial correlation. Uses the per-period Sharpe inside the
+    bracket, then scales by sqrt(annual_factor):
 
-    Formula from Mertens (2002) / Bailey & López de Prado (2012):
-        SE = sqrt((1 + SR²/2 × (1 - skew×SR/6 + γ₂×SR²/24)) / (T-1)) × sqrt(F)
-    where SR is the annualized Sharpe ratio, T is sample size, F is annual_factor,
-    and γ₂ is excess kurtosis (returned directly by pandas .kurtosis()).
+        sr_p = mean / std(ddof=1)
+        g3 = skewness, g4 = raw kurtosis (excess + 3)
+        bracket = 1 - g3*sr_p + (g4 - 1)/4 * sr_p**2
+        se_p = sqrt(bracket / (T - 1))
+        return sqrt(annual_factor) * se_p
 
     Args:
-        returns: Daily P&L return series (not annualized).
-        annual_factor: Annualization factor (252 for daily returns).
+        returns: Daily P&L return series (not annualised).
+        annual_factor: Annualisation factor (252 for daily returns).
 
     Returns:
-        Standard error of the annualized Sharpe ratio.
-        Returns NaN if T < 4 (insufficient data for skewness/kurtosis).
+        Standard error of the annualised Sharpe ratio.
+        Returns NaN when T < 4, std <= 0, or bracket <= 0.
     """
     clean = returns.dropna()
     T = len(clean)  # noqa: N806
@@ -38,23 +41,18 @@ def sharpe_se(returns: pd.Series, annual_factor: float = 252.0) -> float:
 
     mean_r = float(clean.mean())
     std_r = float(clean.std(ddof=1))
-
     if std_r <= 0:
         return float("nan")
 
-    # Annualized Sharpe ratio
-    sr = (mean_r / std_r) * math.sqrt(annual_factor)
+    sr_p = mean_r / std_r
+    g3 = float(clean.skew())
+    g4 = float(clean.kurtosis()) + 3.0
+    bracket = 1.0 - g3 * sr_p + (g4 - 1.0) / 4.0 * sr_p**2
+    if bracket <= 0:
+        return float("nan")
 
-    # Higher moments — pandas .kurtosis() returns excess kurtosis (Fisher, γ₂ = kurt − 3)
-    skew = float(clean.skew())
-    kurt = float(clean.kurtosis())  # excess kurtosis; used directly in the formula
-
-    # Newey-West SE approximation (annualized)
-    se = math.sqrt(
-        (1.0 + (sr**2) / 2.0 * (1.0 - skew * sr / 6.0 + kurt * sr**2 / 24.0)) / (T - 1)
-    ) * math.sqrt(annual_factor)
-
-    return float(se)
+    se_p = math.sqrt(bracket / (T - 1))
+    return float(math.sqrt(annual_factor) * se_p)
 
 
 def probabilistic_sharpe_ratio(
@@ -64,18 +62,17 @@ def probabilistic_sharpe_ratio(
 ) -> float:
     """Compute the Probabilistic Sharpe Ratio (PSR).
 
-    PSR(SR₀) = P[SR > SR₀] = Φ[(SR_observed − SR₀) / SE(SR)]
-
-    For SR₀ = 0: PSR answers "what is the probability that the true
-    Sharpe ratio is positive?"
+    sr_benchmark is in annualised Sharpe units. The test uses the per-period
+    form z = (sr_p - sr_benchmark / sqrt(annual_factor)) / se_p.
 
     Args:
         returns: Daily return series.
-        sr_benchmark: Benchmark Sharpe ratio to test against. Default 0.
-        annual_factor: Annualization factor.
+        sr_benchmark: Benchmark Sharpe ratio in annualised units. Default 0.
+        annual_factor: Annualisation factor.
 
     Returns:
-        PSR as a probability in [0, 1]. Returns NaN if SE cannot be computed.
+        PSR as a probability in [0, 1]. Returns NaN under the same
+        conditions as sharpe_se.
     """
     clean = returns.dropna()
     T = len(clean)  # noqa: N806
@@ -87,91 +84,154 @@ def probabilistic_sharpe_ratio(
     if std_r <= 0:
         return float("nan")
 
-    sr_observed = (mean_r / std_r) * math.sqrt(annual_factor)
-    se = sharpe_se(returns, annual_factor)
-
-    if math.isnan(se) or se <= 0:
+    sr_p = mean_r / std_r
+    g3 = float(clean.skew())
+    g4 = float(clean.kurtosis()) + 3.0
+    bracket = 1.0 - g3 * sr_p + (g4 - 1.0) / 4.0 * sr_p**2
+    if bracket <= 0:
         return float("nan")
 
-    z = (sr_observed - sr_benchmark) / se
+    se_p = math.sqrt(bracket / (T - 1))
+    if se_p <= 0:
+        return float("nan")
+
+    z = (sr_p - sr_benchmark / math.sqrt(annual_factor)) / se_p
     return float(_norm_cdf(z))
 
 
-def expected_max_sharpe(n_trials: int, annual_factor: float = 252.0) -> float:  # noqa: ARG001
-    """Compute E[max SR | n_trials] — the expected maximum Sharpe ratio
-    from n_trials independent trials under the null hypothesis of no skill.
+def expected_max_z(n_trials: int) -> float:
+    """Expected maximum of n_trials standard normal draws.
 
-    This is the benchmark SR₀ used in the Deflated Sharpe Ratio.
-
-    Formula (Bailey & López de Prado 2012, Equation 11):
-        E[max SR] = (1−γ)×Φ⁻¹(1 − 1/N) + γ×Φ⁻¹(1 − 1/(N×e))
-    where γ = Euler-Mascheroni constant ≈ 0.5772
-
-    Args:
-        n_trials: Number of independent trials (strategy evaluations).
-        annual_factor: Kept for API consistency; not used in the formula.
-
-    Returns:
-        Expected maximum Sharpe ratio. Returns 0.0 if n_trials <= 1
-        (no multiple-testing correction when only one trial exists).
+    (1 - g) * ppf(1 - 1/N) + g * ppf(1 - 1/(N*e)) with
+    g = 0.5772156649015328. Returns 0.0 when n_trials <= 1.
     """
     if n_trials <= 1:
         return 0.0
 
-    gamma_em = 0.5772156649015328  # Euler-Mascheroni constant
-
+    gamma_em = 0.5772156649015328
     p1 = 1.0 - 1.0 / n_trials
     p2 = 1.0 - 1.0 / (n_trials * math.e)
-
     z1 = _norm_ppf(p1)
     z2 = _norm_ppf(p2)
-
     return float((1.0 - gamma_em) * z1 + gamma_em * z2)
+
+
+def expected_max_sharpe(n_trials: int, annual_factor: float = 252.0) -> float:  # noqa: ARG001
+    """Compatibility name: returns expected_max_z(n_trials), unscaled.
+
+    Kept for existing callers. The value is the expected maximum of
+    n_trials standard normals and is not multiplied by annual_factor.
+    """
+    return expected_max_z(n_trials)
+
+
+@dataclass(frozen=True)
+class DSRResult:
+    """Result of a deflated Sharpe ratio calculation."""
+
+    dsr: float
+    sr_benchmark: float
+    trial_sharpe_std: float | None
+    n_trials: int
+    method: str
+    sharpe_se: float
+
+
+def dsr_result(
+    returns: pd.Series,
+    n_trials: int,
+    annual_factor: float = 252.0,
+    trial_sharpe_std: float | None = None,
+) -> DSRResult:
+    """Compute the Deflated Sharpe Ratio with method and benchmark metadata.
+
+    When trial_sharpe_std is given, method is \"trial_dispersion\" and that
+    value is used as sigma. Otherwise sigma is sharpe_se(returns) and method
+    is \"null_approx\". sr_benchmark = sigma * expected_max_z(n_trials).
+    """
+    se = sharpe_se(returns, annual_factor)
+    if trial_sharpe_std is not None:
+        sigma = float(trial_sharpe_std)
+        method = "trial_dispersion"
+    else:
+        sigma = se
+        method = "null_approx"
+
+    if sigma != sigma:  # NaN
+        sr_bench = float("nan")
+        dsr = float("nan")
+    else:
+        sr_bench = sigma * expected_max_z(n_trials)
+        dsr = probabilistic_sharpe_ratio(
+            returns, sr_benchmark=sr_bench, annual_factor=annual_factor
+        )
+
+    return DSRResult(
+        dsr=dsr,
+        sr_benchmark=sr_bench,
+        trial_sharpe_std=trial_sharpe_std,
+        n_trials=n_trials,
+        method=method,
+        sharpe_se=se,
+    )
 
 
 def deflated_sharpe_ratio(
     returns: pd.Series,
     n_trials: int,
     annual_factor: float = 252.0,
+    trial_sharpe_std: float | None = None,
 ) -> float:
-    """Compute the Deflated Sharpe Ratio (DSR).
+    """Return dsr_result(...).dsr. Old two-argument calls keep working."""
+    return dsr_result(
+        returns,
+        n_trials,
+        annual_factor=annual_factor,
+        trial_sharpe_std=trial_sharpe_std,
+    ).dsr
 
-    DSR = PSR[E[max SR | n_trials]] — the probability that the true Sharpe
-    ratio exceeds the expected maximum Sharpe from n_trials trials under H₀.
 
-    DSR corrects PSR for multiple testing: if n_trials parameter combinations
-    were tested and this is the best result, the benchmark is not SR₀ = 0 but
-    SR₀ = E[max SR | n_trials], which accounts for selection bias.
+def participation_ratio(eigenvalues: Sequence[float]) -> float:
+    """(sum of values)**2 / (sum of squares), after clipping tiny negatives.
 
-    DSR ≤ PSR always. Values > 0.95 conventionally indicate significance.
-
-    Args:
-        returns: Daily return series (full in-sample).
-        n_trials: Number of trials run (from MLflow run count).
-        annual_factor: Annualization factor.
-
-    Returns:
-        DSR in [0, 1].
+    Values in [-1e-9, 0] are clipped to 0.0. An empty sequence or a value
+    below -1e-9 raises ValueError.
     """
-    sr_bench = expected_max_sharpe(n_trials, annual_factor)
-    return probabilistic_sharpe_ratio(
-        returns, sr_benchmark=sr_bench, annual_factor=annual_factor
-    )
+    if len(eigenvalues) == 0:
+        raise ValueError("eigenvalues must be non-empty")
+    cleaned: list[float] = []
+    for raw in eigenvalues:
+        value = float(raw)
+        if value < -1e-9:
+            raise ValueError(f"eigenvalue below -1e-9: {value}")
+        if -1e-9 <= value <= 0.0:
+            cleaned.append(0.0)
+        else:
+            cleaned.append(value)
+    total = sum(cleaned)
+    sq = sum(v * v for v in cleaned)
+    if sq == 0.0:
+        return 0.0
+    return float(total * total / sq)
 
 
-# ── Normal distribution utilities (scipy-free) ────────────────────────────────
+def effective_trials(eigenvalues: Sequence[float]) -> int:
+    """max(1, ceil(participation_ratio(eigenvalues) - 1e-9))."""
+    return max(1, math.ceil(participation_ratio(eigenvalues) - 1e-9))
+
+
+# ── Normal distribution utilities ─────────────────────────────────────────────
 
 
 def _norm_cdf(z: float) -> float:
-    """Standard normal CDF using erfc. Exact, no scipy dependency."""
+    """Standard normal CDF using erfc."""
     return 0.5 * math.erfc(-z / math.sqrt(2.0))
 
 
 def _norm_ppf(p: float) -> float:
     """Inverse standard normal CDF (quantile function).
 
-    Rational approximation by Beasley-Springer-Moro (1977).
-    Maximum absolute error: ~4.5e-4. Sufficient for DSR computation.
+    Acklam's rational approximation. Maximum absolute error of about 2.9e-9.
     Verified: _norm_ppf(0.975) ≈ 1.96 (within 0.001).
     """
     if p <= 0.0:

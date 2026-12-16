@@ -16,8 +16,7 @@ from src.core.types import (
     WalkForwardFold,
 )
 from src.validation.inference import (
-    deflated_sharpe_ratio,
-    expected_max_sharpe,
+    dsr_result,
     probabilistic_sharpe_ratio,
     sharpe_se,
 )
@@ -25,6 +24,7 @@ from src.validation.inference import (
 if TYPE_CHECKING:
     from src.core.config import Config
     from src.performance.report import PerformanceEngine
+    from src.validation.trials import TrialRegistry
 
 logger = logging.getLogger(__name__)
 
@@ -112,10 +112,18 @@ class WalkForwardValidator:
     pre-computed position_signal Series. Known limitation: signal features
     are computed on the full history before splitting, so the signal is
     not strictly walk-forward at the feature level. Acceptable for EM5.
+
+    Position construction is never performed in this module. Both the
+    full-sample returns and the per-fold position series come from
+    src.validation.trials (``backtest_returns`` → ``_positions_for``), and the
+    multiple-testing correction is driven by an optional trial registry.
     """
 
-    def __init__(self, config: Config) -> None:
+    def __init__(
+        self, config: Config, trial_registry: TrialRegistry | None = None
+    ) -> None:
         self._config = config
+        self._trial_registry = trial_registry
         self._logger = logging.getLogger(__name__)
 
     def validate(
@@ -125,7 +133,6 @@ class WalkForwardValidator:
         parameters: dict,
         n_splits: int = 5,
         embargo_bars: int = 10,
-        n_trials: int = 1,
     ) -> ValidationReport:
         """Run walk-forward validation and return a complete ValidationReport.
 
@@ -135,7 +142,6 @@ class WalkForwardValidator:
             parameters: Strategy parameter dict.
             n_splits: Number of walk-forward folds.
             embargo_bars: Bars excluded between train and test.
-            n_trials: Trial count from MLflow (for DSR).
 
         Returns:
             ValidationReport with fold results and statistical inference.
@@ -146,38 +152,36 @@ class WalkForwardValidator:
         )
         from src.data.loader import DataLoader  # noqa: PLC0415
         from src.performance.report import PerformanceEngine  # noqa: PLC0415
-        from src.research.feature_frame import FeatureFrame  # noqa: PLC0415
-        from src.research.pipeline import FeaturePipeline  # noqa: PLC0415
-        from src.signal.position import PositionSignalConstructor  # noqa: PLC0415
+        from src.validation import trials as trials_mod  # noqa: PLC0415
 
         self._logger.info(
-            "WalkForwardValidator: %s/%s — %d splits, %d embargo bars, %d trials",
+            "WalkForwardValidator: %s/%s — %d splits, %d embargo bars",
             asset,
             strategy_name,
             n_splits,
             embargo_bars,
-            n_trials,
         )
 
         # Load full OHLCV
         ohlcv = DataLoader(self._config).load(asset)
 
-        # Build pipeline components once (signal generator is stateless)
-        indicators, signal_generator = build_pipeline_components(
+        # Signal generator — only its name is needed here (for fold metadata).
+        # No position is constructed in this module.
+        _indicators, signal_generator = build_pipeline_components(
             strategy_name=strategy_name,
             parameters=parameters,
             config=self._config,
         )
 
-        # Generate position signal on full dataset
-        if indicators:
-            feature_frame = FeaturePipeline(indicators).compute(ohlcv, asset=asset)
-        else:
-            feature_frame = FeatureFrame(ohlcv, feature_specs=[], asset=asset)
-        raw_signal = signal_generator.generate(feature_frame)
-        position_signal = PositionSignalConstructor().build(raw_signal, threshold=0.0)
+        # Full-sample returns AND the position series come from a single
+        # trials.backtest_returns call, which runs _positions_for exactly once.
+        full_returns, position_signal = trials_mod.backtest_returns(
+            asset, strategy_name, parameters, ohlcv, self._config
+        )
 
-        # Full in-sample run (for PSR/DSR statistical inference on all data)
+        # Full in-sample performance report (scalar metrics for the headline
+        # Sharpe / return). Re-runs the backtester on the already-built
+        # position series, so it constructs no new positions.
         full_backtester = VectorizedBacktester(
             asset=asset,
             strategy_name=strategy_name,
@@ -187,9 +191,6 @@ class WalkForwardValidator:
         )
         full_result = full_backtester.run(position_signal, ohlcv)
         full_report = PerformanceEngine().compute(full_result)
-
-        # Daily returns from the full equity curve — used for Sharpe SE / PSR / DSR
-        full_returns = full_result.equity_curve.pct_change().dropna()
 
         # Walk-forward splits
         splits = walk_forward_split(
@@ -243,11 +244,46 @@ class WalkForwardValidator:
             else float("nan")
         )
 
-        # Statistical inference on full in-sample returns
+        # Trial set: driven by the registry when present, otherwise the tested
+        # configuration stands alone (no further position construction).
+        registry = self._trial_registry
+        if registry is not None:
+            read = registry.read(asset, strategy_name)
+            trial_set = trials_mod.evaluate_trials(
+                asset,
+                strategy_name,
+                list(read.configs),
+                parameters,
+                ohlcv,
+                self._config,
+                invalid=read.invalid,
+                n_runs_raw=read.n_runs_raw,
+            )
+            catalog_checked = getattr(registry, "_catalog", None) is not None
+        else:
+            trial_set = self._single_trial_set(
+                asset,
+                strategy_name,
+                parameters,
+                full_returns,
+                position_signal,
+            )
+            catalog_checked = False
+
+        # Statistical inference on the full in-sample returns
         se = sharpe_se(full_returns)
         psr = probabilistic_sharpe_ratio(full_returns, sr_benchmark=0.0)
-        sr_bench = expected_max_sharpe(n_trials)
-        dsr = deflated_sharpe_ratio(full_returns, n_trials=n_trials)
+        headline = dsr_result(
+            full_returns,
+            n_trials=trial_set.n_trials_unique,
+            trial_sharpe_std=trial_set.trial_sharpe_std,
+        )
+        effective_dsr = dsr_result(
+            full_returns,
+            n_trials=trial_set.n_trials_effective,
+            trial_sharpe_std=trial_set.trial_sharpe_std,
+        ).dsr
+        dsr_method = headline.method
 
         # Unique run identifier
         now = datetime.datetime.now(datetime.UTC)
@@ -256,6 +292,23 @@ class WalkForwardValidator:
         )
 
         _prov = capture()
+        manifest = trials_mod.build_trial_manifest(
+            trial_set,
+            window={
+                "start": str(ohlcv.index[0].date()),
+                "end": str(ohlcv.index[-1].date()),
+                "n_bars": len(ohlcv),
+            },
+            costs=trials_mod.trial_costs(self._config, asset),
+            sizer=trials_mod.describe_sizer(None, self._config),
+            code_sha=_prov["git_sha"],
+            dirty=_prov["dirty_flag"],
+            annual_factor=252.0,
+            catalog_checked=catalog_checked,
+            dsr_method=dsr_method,
+            sr_benchmark=headline.sr_benchmark,
+        )
+
         return ValidationReport(
             validation_run_id=validation_run_id,
             asset=asset,
@@ -276,14 +329,79 @@ class WalkForwardValidator:
             overfitting_ratio=mean_overfitting,
             sharpe_se=se,
             psr=psr,
-            n_trials=n_trials,
-            sr_benchmark=sr_bench,
-            dsr=dsr,
-            is_significant=dsr >= 0.95,
+            n_trials=trial_set.n_trials_unique,
+            sr_benchmark=headline.sr_benchmark,
+            dsr=headline.dsr,
+            is_significant=headline.dsr >= 0.95,
             dsr_threshold=0.95,
             git_sha=_prov["git_sha"],
             dirty_flag=_prov["dirty_flag"],
             package_versions=_prov["package_versions"],
+            n_trials_raw=trial_set.n_trials_raw,
+            n_trials_distinct=trial_set.n_trials_distinct,
+            n_trials_unique=trial_set.n_trials_unique,
+            n_trials_effective=trial_set.n_trials_effective,
+            n_trials_invalid=trial_set.n_trials_invalid,
+            n_trials_legacy=trial_set.n_trials_legacy,
+            trial_sharpe_std=trial_set.trial_sharpe_std,
+            dsr_effective_n=effective_dsr,
+            dsr_method=dsr_method,
+            sharpe_se_method="mertens_2002",
+            trial_set_manifest=manifest,
+        )
+
+    @staticmethod
+    def _single_trial_set(
+        asset: str,
+        strategy_name: str,
+        parameters: dict,
+        returns: pd.Series,
+        positions: pd.Series,
+    ):
+        """Build a one-configuration trial set from already-computed results.
+
+        Used when no registry is supplied: the tested configuration is the only
+        trial, so every count is one and there is no dispersion. No position is
+        constructed here — the position series is reused from backtest_returns.
+        """
+        from src.validation.trials import (  # noqa: PLC0415
+            TrialResult,
+            TrialSet,
+            _is_legacy,
+            _position_hash,
+            _sharpe,
+            config_key,
+        )
+
+        key = config_key(parameters)
+        sharpe_value, flat = _sharpe(returns, 252.0)
+        legacy = _is_legacy(parameters)
+        trial = TrialResult(
+            key=key,
+            params=dict(parameters),
+            n_runs=1,
+            legacy=legacy,
+            sharpe=sharpe_value,
+            position_hash=_position_hash(positions),
+            duplicate_of=None,
+            flat=flat,
+        )
+        return TrialSet(
+            asset=asset,
+            strategy_name=strategy_name,
+            tested_key=key,
+            tested_in_registry=False,
+            trials=[trial],
+            invalid=[],
+            n_trials_raw=1,
+            n_trials_distinct=1,
+            n_trials_unique=1,
+            n_trials_effective=1,
+            n_trials_invalid=0,
+            n_trials_legacy=1 if legacy else 0,
+            trial_sharpe_std=None,
+            eigenvalues=[],
+            returns=returns,
         )
 
     def _run_fold(

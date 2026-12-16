@@ -694,16 +694,31 @@ class ValidationReportResponse(BaseModel):
     insample_return: float | None
     outsample_return: float | None
     overfitting_ratio: float | None
-    sharpe_se: float | None
+    sharpe_se: float | None  # Mertens (2002) standard error of the Sharpe
     psr: float | None
-    n_trials: int
-    sr_benchmark: float | None
+    n_trials: int  # trial count used for DSR; holds n_trials_unique
+    sr_benchmark: float | None  # DSR benchmark, in annualised Sharpe units
     dsr: float | None
     is_significant: bool
     dsr_threshold: float
     git_sha: str = "unknown"
     dirty_flag: bool = False
     package_versions: dict[str, str] = Field(default_factory=dict)
+
+    # ── Trial-set counting ───────────────────────────────────────────────
+    # All optional so legacy reports without these keys still deserialize.
+    # trial_set_path and trial_set_manifest are internal and never exposed.
+    n_trials_raw: int | None = None
+    n_trials_distinct: int | None = None
+    n_trials_unique: int | None = None
+    n_trials_effective: int | None = None
+    n_trials_invalid: int | None = None
+    n_trials_legacy: int | None = None
+    trial_sharpe_std: float | None = None
+    dsr_effective_n: float | None = None
+    dsr_method: str | None = None
+    sharpe_se_method: str | None = None
+    trial_set_sha256: str | None = None
 
 
 class RollingICResponse(BaseModel):
