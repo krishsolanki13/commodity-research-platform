@@ -45,7 +45,6 @@ class TradeLog:
         contract_multiplier: float,
         tick_value: float,
         initial_capital_usd: float,
-        rolling_equity: pd.Series | None = None,
     ) -> None:
         """Initialise TradeLog.
 
@@ -58,10 +57,9 @@ class TradeLog:
                 Used to derive size_contracts from size_notional.
             tick_value: Dollar value per tick (assets.yaml). Passed to
                 cost_model.compute().
-            initial_capital_usd: Passed to position_sizer.compute_size()
-                as the equity argument. Phase 1: not used by
-                FixedNotionalSizer but required by the PositionSizer
-                interface for Phase 2 compatibility.
+            initial_capital_usd: Equity before the first trade. The equity
+                passed to position_sizer.compute_size() at an entry is this
+                value plus the net P&L of every trade closed before that entry.
         """
         self._run_id = run_id
         self._asset = asset
@@ -70,7 +68,6 @@ class TradeLog:
         self._contract_multiplier = contract_multiplier
         self._tick_value = tick_value
         self._initial_capital_usd = initial_capital_usd
-        self._rolling_equity = rolling_equity
         self._logger = logging.getLogger(__name__)
 
     def build(
@@ -94,6 +91,7 @@ class TradeLog:
 
         trades: list[TradeRecord] = []
         n = len(ohlcv)
+        realised_equity = self._initial_capital_usd
 
         for _, group in executed_position.groupby(group_id):
             direction = int(group.iloc[0])
@@ -120,25 +118,22 @@ class TradeLog:
 
             duration_bars = end_pos - start_pos + 1
 
-            # TD-B: rolling equity at entry bar — fall back to initial capital
-            if self._rolling_equity is not None:
-                equity_at_bar = float(
-                    self._rolling_equity.get(entry_date, self._initial_capital_usd)
-                )
-            else:
-                equity_at_bar = self._initial_capital_usd
-
+            # Realised equity at entry: the starting equity plus the net P&L of
+            # every trade closed before this entry. Known at the entry open.
             signed_notional = self._position_sizer.compute_size(
                 signal=float(direction),
                 asset=self._asset,
-                equity=equity_at_bar,
+                equity=realised_equity,
                 bar_date=entry_date,
             )
-            size_contracts = signed_notional / (entry_price * self._contract_multiplier)
+            size_contracts = signed_notional / (
+                abs(entry_price) * self._contract_multiplier
+            )
 
-            gross_pnl = (exit_price - entry_price) * signed_notional / entry_price
+            gross_pnl = (exit_price - entry_price) * signed_notional / abs(entry_price)
             transaction_cost = self._cost_model.compute(self._tick_value)
             net_pnl = gross_pnl - transaction_cost
+            realised_equity += net_pnl
             return_pct = (
                 net_pnl / abs(signed_notional) if signed_notional != 0.0 else 0.0
             )

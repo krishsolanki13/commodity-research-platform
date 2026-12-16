@@ -150,14 +150,25 @@ def _sharpe(daily_return: pd.Series) -> float:
     return float(daily_return.mean() / std * math.sqrt(252))
 
 
+def downside_deviation(returns: pd.Series, mar: float = 0.0) -> float:
+    """Downside deviation over all observations against a minimum acceptable return.
+
+    DD = sqrt(mean(min(r - mar, 0) ** 2)), where the mean runs over every
+    observation and not only over the ones below the minimum acceptable return.
+    Returns 0.0 for an empty series.
+    """
+    values = returns.to_numpy(dtype="float64")
+    if values.size == 0:
+        return 0.0
+    shortfall = np.minimum(values - mar, 0.0)
+    return float(np.sqrt(np.mean(shortfall**2)))
+
+
 def _sortino(daily_return: pd.Series) -> float:
-    negative = daily_return[daily_return < 0]
-    if len(negative) == 0:
+    dd = downside_deviation(daily_return)
+    if dd < 1e-10:
         return 0.0
-    std = float(negative.std())
-    if std < 1e-10:
-        return 0.0
-    return float(daily_return.mean() / std * math.sqrt(252))
+    return float(daily_return.mean() / dd * math.sqrt(252))
 
 
 def _max_drawdown(equity: pd.Series) -> float:

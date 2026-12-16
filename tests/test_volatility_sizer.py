@@ -116,23 +116,13 @@ def test_volatility_scaled_sizer_configure_populates_realized_vol() -> None:
 def test_compute_realized_vol_annualizes_correctly() -> None:
     """compute_realized_vol produces annualized vol from daily returns."""
     target_daily_vol = 0.01
-    sizer = VolatilityScaledSizer(lookback_days=60, vol_cap=1.0)
+    sizer = VolatilityScaledSizer(lookback_days=60, vol_floor=0.0)
     ohlcv = _make_ohlcv_with_vol(n=100, daily_vol=target_daily_vol)
 
     vol = sizer.compute_realized_vol(ohlcv)
 
     expected_annual = target_daily_vol * math.sqrt(252)
     assert vol == pytest.approx(expected_annual, rel=0.30)
-
-
-def test_compute_realized_vol_caps_at_vol_cap() -> None:
-    """compute_realized_vol caps the result at vol_cap."""
-    sizer = VolatilityScaledSizer(lookback_days=20, vol_cap=0.50)
-    high_vol_ohlcv = _make_ohlcv_with_vol(n=50, daily_vol=0.05)
-
-    vol = sizer.compute_realized_vol(high_vol_ohlcv)
-
-    assert vol == pytest.approx(0.50)
 
 
 def test_compute_realized_vol_nan_for_insufficient_data() -> None:
@@ -170,7 +160,9 @@ def test_size_zero_for_flat_signal() -> None:
 
 def test_size_scales_inversely_with_volatility() -> None:
     """Higher volatility produces smaller position size for same target vol."""
-    sizer = VolatilityScaledSizer(lookback_days=30, vol_cap=1.0, target_annual_vol=0.01)
+    sizer = VolatilityScaledSizer(
+        lookback_days=30, vol_floor=0.0, target_annual_vol=0.01
+    )
     equity = 1_000_000.0
 
     low_vol_ohlcv = _make_ohlcv_with_vol(n=60, daily_vol=0.005)
@@ -188,7 +180,7 @@ def test_size_respects_max_notional() -> None:
     """size() does not exceed max_notional even with very low realized vol."""
     max_cap = 200_000.0
     sizer = VolatilityScaledSizer(
-        lookback_days=20, target_annual_vol=0.01, max_notional=max_cap, vol_cap=1.0
+        lookback_days=20, target_annual_vol=0.01, max_notional=max_cap, vol_floor=0.0
     )
     tiny_vol_ohlcv = _make_ohlcv_with_vol(n=40, daily_vol=0.0001)
     sizer.configure(tiny_vol_ohlcv)
@@ -331,14 +323,14 @@ def test_higher_vol_asset_gets_smaller_position_than_lower_vol() -> None:
     target_vol = 0.01
 
     gold_sizer = VolatilityScaledSizer(
-        target_annual_vol=target_vol, lookback_days=30, vol_cap=1.0
+        target_annual_vol=target_vol, lookback_days=30, vol_floor=0.0
     )
     gold_ohlcv = _make_ohlcv_with_vol(n=50, daily_vol=0.01)
     gold_sizer.configure(gold_ohlcv)
     gold_position = gold_sizer.size(1.0, equity)
 
     ng_sizer = VolatilityScaledSizer(
-        target_annual_vol=target_vol, lookback_days=30, vol_cap=1.0
+        target_annual_vol=target_vol, lookback_days=30, vol_floor=0.0
     )
     ng_ohlcv = _make_ohlcv_with_vol(n=50, daily_vol=0.04)
     ng_sizer.configure(ng_ohlcv)
