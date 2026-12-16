@@ -116,6 +116,9 @@ class SignalEvaluation:
     ic_rolling_window: int
     evaluation_start: datetime.date
     evaluation_end: datetime.date
+    rank_ic: float | None = None
+    rank_ic_decay: dict[int, float] | None = None
+    icir_rolling_overlapping: float | None = None
 
 
 @dataclass

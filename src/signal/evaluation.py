@@ -13,16 +13,20 @@ from typing import ClassVar
 import numpy as np
 import pandas as pd
 
+from src.core.returns import price_return
 from src.core.types import SignalEvaluation
 
 
 class SignalEvaluator:
     """Evaluates RawSignal quality using IC, ICIR, decay, and turnover.
 
-    All metrics use 1-bar forward log returns: log(close[t+1] / close[t]).
-    IC = Pearson correlation(signal[t], forward_return[t+1]).
-    ICIR = mean(rolling_IC) / std(rolling_IC).
-    Decay = IC at horizons {1, 2, 5, 10, 20} bars forward.
+    All metrics use forward price returns: (close[t+h] - close[t]) / |close[t]|.
+    IC = Pearson correlation(signal[t], forward_return[t+1]); rank_ic is the
+    Spearman rank correlation of the same pair.
+    ICIR = mean(block IC) / std(block IC) over non-overlapping blocks of
+    ic_rolling_window bars; icir_rolling_overlapping keeps the mean / std of the
+    overlapping rolling IC.
+    Decay = IC at horizons {1, 2, 5, 10, 20} bars forward, Pearson and rank.
 
     See ADR-007 and Architecture Section 10.
     """
@@ -76,6 +80,7 @@ class SignalEvaluator:
         r_valid = fwd_aligned[valid]
 
         ic = float(s_valid.corr(r_valid))
+        rank_ic = float(s_valid.corr(r_valid, method="spearman"))
         self._logger.info(
             "SignalEvaluator: IC=%.4f for signal '%s' on %s",
             ic,
@@ -83,7 +88,10 @@ class SignalEvaluator:
             self._asset,
         )
 
-        # Rolling IC for ICIR
+        # ICIR from non-overlapping blocks of ic_rolling_window bars
+        icir = self._block_icir(s_valid, r_valid)
+
+        # Overlapping rolling IC, kept under its own name
         rolling_ic = signal_aligned.rolling(
             window=self._ic_rolling_window,
             min_periods=max(10, self._ic_rolling_window // 2),
@@ -91,18 +99,23 @@ class SignalEvaluator:
 
         ic_mean = float(rolling_ic.mean())
         ic_std = float(rolling_ic.std())
-        icir = ic_mean / (ic_std + 1e-10) if ic_std > 1e-10 else 0.0
+        icir_rolling_overlapping = ic_mean / (ic_std + 1e-10) if ic_std > 1e-10 else 0.0
 
         # IC decay across multiple horizons
         ic_decay: dict[int, float] = {}
+        rank_ic_decay: dict[int, float] = {}
         for h in self.HORIZONS:
             fwd_h = self._forward_return(ohlcv, horizon=h)
             s_h, r_h = raw_signal.align(fwd_h, join="inner")
             valid_h = s_h.notna() & r_h.notna()
             if valid_h.sum() >= 10:
                 ic_decay[h] = float(s_h[valid_h].corr(r_h[valid_h]))
+                rank_ic_decay[h] = float(
+                    s_h[valid_h].corr(r_h[valid_h], method="spearman")
+                )
             else:
                 ic_decay[h] = float("nan")
+                rank_ic_decay[h] = float("nan")
                 self._logger.debug(
                     "SignalEvaluator: insufficient data for IC at horizon %d", h
                 )
@@ -121,22 +134,27 @@ class SignalEvaluator:
             ic_rolling_window=self._ic_rolling_window,
             evaluation_start=ohlcv.index.min().date(),
             evaluation_end=ohlcv.index.max().date(),
+            rank_ic=rank_ic,
+            rank_ic_decay=rank_ic_decay,
+            icir_rolling_overlapping=icir_rolling_overlapping,
         )
 
     def compute_rolling_ic(
         self,
         strategy_name: str,
         parameters: dict,
+        method: str = "pearson",
     ) -> pd.Series:
         """Compute rolling information coefficient for this evaluator's asset.
 
-        Rolling IC at bar t = Pearson correlation between the raw signal
-        and the 1-bar-ahead forward return over the preceding
-        self._ic_rolling_window bars.
+        Rolling IC at bar t = correlation between the raw signal and the
+        1-bar-ahead forward price return (close[t+1] - close[t]) / |close[t]|
+        over the preceding self._ic_rolling_window bars. The correlation is
+        Pearson by default and Spearman rank when method is "spearman".
 
-        Uses RawSignal (not PositionSignal) for consistency with the static IC
-        definition: Pearson(RawSignal[t], forward_return[t+1]). Rolling IC values
-        are therefore directly comparable to the static IC scalar.
+        Uses RawSignal (not PositionSignal) and the same forward price return as
+        the static IC in evaluate(), so the rolling values and the static IC
+        scalar come from one return definition.
 
         NaN for the first ic_rolling_window-1 bars (insufficient history).
         NaN where signal variance is zero over the window.
@@ -144,14 +162,20 @@ class SignalEvaluator:
         Args:
             strategy_name: Strategy name (e.g. 'ema_crossover').
             parameters: Strategy parameter dict (e.g. {'fast_period': 50}).
+            method: "pearson" (default) or "spearman".
 
         Returns:
             pd.Series of rolling IC values indexed by DatetimeIndex (UTC).
-            Values in [-1.0, 1.0] or NaN. Series named 'rolling_ic'.
+            Values in [-1.0, 1.0] or NaN. Series named 'rolling_ic' for
+            "pearson" and 'rolling_rank_ic' for "spearman".
 
         Raises:
-            ValueError: If window exceeds available aligned bars.
+            ValueError: If method is not "pearson" or "spearman", or if the
+                window exceeds available aligned bars.
         """
+        if method not in ("pearson", "spearman"):
+            raise ValueError(f"method must be 'pearson' or 'spearman', got {method!r}")
+
         from src.backtesting.pipeline_builder import (  # noqa: PLC0415
             build_pipeline_components,
         )
@@ -173,8 +197,8 @@ class SignalEvaluator:
 
         raw_signal = signal_generator.generate(feature_frame)
 
-        # Forward return: close[t+1]/close[t] - 1, aligned to bar t
-        forward_returns = ohlcv["close"].pct_change().shift(-1)
+        # Forward price return over one bar, aligned to bar t
+        forward_returns = self._forward_return(ohlcv, horizon=1)
 
         aligned = pd.DataFrame(
             {"signal": raw_signal, "fwd_return": forward_returns},
@@ -188,6 +212,12 @@ class SignalEvaluator:
                 f"Reduce window or ingest more data for '{self._asset}'."
             )
 
+        if method == "spearman":
+            rank_ic = self._rolling_rank_ic(
+                aligned["signal"], aligned["fwd_return"], self._ic_rolling_window
+            )
+            return rank_ic.rename("rolling_rank_ic")
+
         rolling_ic = (
             aligned["signal"]
             .rolling(
@@ -200,17 +230,63 @@ class SignalEvaluator:
         return rolling_ic.rename("rolling_ic")
 
     def _forward_return(self, ohlcv: pd.DataFrame, horizon: int = 1) -> pd.Series:
-        """Compute h-period forward log return at each bar t.
+        """Compute h-period forward price return at each bar t.
 
-        forward_return[t] = log(close[t+h] / close[t])
-                          = log(close).diff(horizon).shift(-horizon)
+        forward_return[t] = (close[t+h] - close[t]) / |close[t]|
+                          = price_return(close, horizon).shift(-horizon)
+
+        The absolute value of the earlier price keeps the sign of the move
+        correct through a non-positive price. NaN where close[t] is zero and at
+        the last h bars.
 
         Args:
             ohlcv: NormalizedOHLCV DataFrame with a "close" column.
             horizon: Number of bars forward. Default 1.
 
         Returns:
-            pd.Series of forward log returns. NaN at the last h bars.
+            pd.Series of forward price returns. NaN at the last h bars.
         """
-        log_close = np.log(ohlcv["close"])
-        return log_close.diff(horizon).shift(-horizon)
+        return price_return(ohlcv["close"], horizon).shift(-horizon)
+
+    def _block_icir(self, signal: pd.Series, forward: pd.Series) -> float:
+        """ICIR from non-overlapping blocks of ic_rolling_window bars.
+
+        The aligned observations are cut into consecutive blocks of
+        ic_rolling_window bars from the first one, and an incomplete last block
+        is dropped. ICIR = mean(block IC) / std(block IC) with the sample
+        standard deviation. A block with no variance in either series gives no
+        IC and is skipped. Fewer than two block ICs, or a standard deviation of
+        zero, give 0.0.
+        """
+        window = self._ic_rolling_window
+        block_ics: list[float] = []
+        for k in range(len(signal) // window):
+            s_block = signal.iloc[k * window : (k + 1) * window]
+            r_block = forward.iloc[k * window : (k + 1) * window]
+            ic_block = s_block.corr(r_block)
+            if pd.notna(ic_block):
+                block_ics.append(float(ic_block))
+        if len(block_ics) < 2:
+            return 0.0
+        std_ic = float(np.std(block_ics, ddof=1))
+        return float(np.mean(block_ics)) / std_ic if std_ic > 1e-10 else 0.0
+
+    @staticmethod
+    def _rolling_rank_ic(
+        signal: pd.Series, forward: pd.Series, window: int
+    ) -> pd.Series:
+        """Rolling Spearman rank correlation over windows of `window` bars.
+
+        Each window is ranked on its own (ties get the average rank) and the
+        Pearson correlation of the two rank vectors is taken. NaN for the first
+        window - 1 bars and where either rank vector has no variance.
+        """
+        sig = signal.to_numpy(dtype="float64")
+        fwd = forward.to_numpy(dtype="float64")
+        out = np.full(len(sig), np.nan)
+        for end in range(window, len(sig) + 1):
+            s_rank = pd.Series(sig[end - window : end]).rank().to_numpy()
+            r_rank = pd.Series(fwd[end - window : end]).rank().to_numpy()
+            if s_rank.std() > 0 and r_rank.std() > 0:
+                out[end - 1] = float(np.corrcoef(s_rank, r_rank)[0, 1])
+        return pd.Series(out, index=signal.index)

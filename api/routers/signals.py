@@ -515,8 +515,16 @@ def _evaluate_signal_sync(request: SignalEvaluateRequest) -> SignalEvaluateRespo
         for h in sorted(evaluation.ic_decay)
     ]
 
+    rank_ic_decay = evaluation.rank_ic_decay or {}
+    rank_decay = [
+        DecayEntry(horizon=h, ic=rank_ic_decay.get(h)) for h in sorted(rank_ic_decay)
+    ]
+
     eval_data = SignalEvaluationData(
         ic=evaluation.ic,
+        rank_ic=evaluation.rank_ic,
+        rank_decay=rank_decay,
+        icir_rolling_overlapping=evaluation.icir_rolling_overlapping,
         icir=evaluation.icir,
         turnover=evaluation.turnover,
         decay=decay,

@@ -201,6 +201,9 @@ class SignalEvaluationData(BaseModel):
     ic_band: Literal[
         "strong", "weak_positive", "weak_inverse", "inverse_meaningful", "noise"
     ]
+    rank_ic: float | None = None  # Spearman rank IC at horizon 1
+    rank_decay: list[DecayEntry] | None = None  # rank IC at horizons 1, 2, 5, 10, 20
+    icir_rolling_overlapping: float | None = None  # ICIR from overlapping windows
 
 
 class SignalEvaluateRequest(BaseModel):

@@ -259,17 +259,14 @@ class PortfolioPerformanceEngine:
         else:
             sharpe = float("nan")
 
-        # Sortino ratio (downside deviation)
-        negative_returns = daily_returns[daily_returns < 0]
-        if len(negative_returns) >= 2:
-            downside_std = float(negative_returns.std())
-            sortino = (
-                (daily_mean / downside_std) * math.sqrt(252)
-                if downside_std > 0
-                else float("nan")
-            )
-        else:
-            sortino = float("nan")
+        # Sortino ratio: downside deviation over all observations, MAR = 0
+        shortfall = daily_returns.clip(upper=0.0)
+        downside_dev = math.sqrt(float((shortfall**2).mean()))
+        sortino = (
+            (daily_mean / downside_dev) * math.sqrt(252)
+            if downside_dev > 0
+            else float("nan")
+        )
 
         # Max drawdown (peak-to-trough / peak)
         running_peak = portfolio_equity.cummax()
