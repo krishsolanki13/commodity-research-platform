@@ -380,6 +380,7 @@ class PortfolioLaunchRequest(BaseModel):
     sizing_method: Literal["fixed_notional", "volatility_scaled"] = "fixed_notional"
     notional_usd: float = 100_000.0
     signal_threshold: float = 0.0
+    target_annual_vol: float = 0.01
 
 
 class PortfolioAssetHeadline(BaseModel):

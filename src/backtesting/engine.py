@@ -95,18 +95,6 @@ class VectorizedBacktester(BacktestEngine):
         """
         run_id = generate_run_id(self._strategy_name, self._asset)
 
-        # TD-B: proxy equity series for rolling equity scaling (Option A)
-        # Breaks circular dependency (equity needs positions, positions need equity)
-        # without running the engine twice.
-        daily_returns = (
-            ohlcv["close"].pct_change().reindex(position_signal.index).fillna(0.0)
-        )
-        # signal.shift(1): at bar t, position was set by signal at t-1
-        signed_returns = position_signal.shift(1).fillna(0.0) * daily_returns
-        equity_proxy = self._initial_capital_usd * (1 + signed_returns.cumsum())
-        # Lag by 1: sizing at bar t uses equity known at bar t-1
-        equity_lagged = equity_proxy.shift(1).fillna(self._initial_capital_usd)
-
         trade_log = TradeLog(
             run_id=run_id,
             asset=self._asset,
@@ -115,7 +103,6 @@ class VectorizedBacktester(BacktestEngine):
             contract_multiplier=self._contract_multiplier,
             tick_value=self._tick_value,
             initial_capital_usd=self._initial_capital_usd,
-            rolling_equity=equity_lagged,
         )
         self._sizer.configure(
             ohlcv
@@ -211,7 +198,10 @@ class VectorizedBacktester(BacktestEngine):
 
             # Entry day mark: entry_price -> close[entry_day]
             pnl.iloc[entry_pos] += (
-                direction * size * (close.iloc[entry_pos] - entry_price) / entry_price
+                direction
+                * size
+                * (close.iloc[entry_pos] - entry_price)
+                / abs(entry_price)
             )
 
             # Continuation days: close[d-1] -> close[d]
@@ -220,7 +210,7 @@ class VectorizedBacktester(BacktestEngine):
                     direction
                     * size
                     * (close.iloc[pos] - close.iloc[pos - 1])
-                    / entry_price
+                    / abs(entry_price)
                 )
 
             # Exit day mark (non-force-closed trades only — force-closed
@@ -231,7 +221,7 @@ class VectorizedBacktester(BacktestEngine):
                     direction
                     * size
                     * (trade.exit_price - close.iloc[end_pos])
-                    / entry_price
+                    / abs(entry_price)
                 )
 
             # Transaction cost applied on the entry day per trade

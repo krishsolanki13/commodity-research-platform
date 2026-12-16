@@ -14,6 +14,7 @@ import numpy as np
 import pandas as pd
 
 from src.core.registry import PositionSizer
+from src.core.returns import price_return
 
 
 class FixedNotionalSizer(PositionSizer):
@@ -55,6 +56,10 @@ class FixedNotionalSizer(PositionSizer):
         """
         return self._notional_usd * signal
 
+    def describe(self) -> dict[str, object]:
+        """Return the parameters that define this sizer, as plain values."""
+        return {"sizer": "fixed_notional", "notional_usd": float(self._notional_usd)}
+
 
 class VolatilityScaledSizer(PositionSizer):
     """Sizes positions to target a fixed annualized volatility contribution.
@@ -67,14 +72,22 @@ class VolatilityScaledSizer(PositionSizer):
     VolatilityScaledSizer targets the same annualized volatility contribution
     from each asset, regardless of its price level or current volatility regime.
 
-    Formula:
-        realized_vol = std(daily_returns[-lookback:]) * sqrt(252)
-        target_notional = (target_annual_vol * current_equity) / realized_vol
+    Formula, with returns taken as price changes over the absolute previous price
+    (see src.core.returns.price_return), so that a non-positive price does not
+    flip the sign of a return:
+        realized_vol[t] = std(returns[t-lookback : t-1]) * sqrt(252)
+        effective_vol[t] = max(realized_vol[t], vol_floor)
+        target_notional = (target_annual_vol * current_equity) / effective_vol[t]
         position_size = target_notional * |signal|
 
+    The estimate used at bar t is shifted by one bar: it ends with the return of
+    bar t-1, so a position entered at the open of bar t does not see the close of
+    bar t. Nothing is filled backwards: bars without enough history have no
+    estimate and are sized at zero.
+
     configure() must be called with the OHLCV DataFrame before size() is called.
-    VectorizedBacktester.run() handles this automatically after the Phase 2
-    extension adds self._sizer.configure(ohlcv) before the simulation loop.
+    VectorizedBacktester.run() handles this automatically before the simulation
+    loop.
 
     size() returns 0.0 if configure() has not been called, if realized vol is NaN
     (insufficient data for the lookback window), or if realized vol is zero.
@@ -87,7 +100,7 @@ class VolatilityScaledSizer(PositionSizer):
         self,
         target_annual_vol: float = 0.01,
         lookback_days: int = 63,
-        vol_cap: float = 0.50,
+        vol_floor: float = 0.05,
         min_notional: float = 0.0,
         max_notional: float | None = None,
     ) -> None:
@@ -101,10 +114,10 @@ class VolatilityScaledSizer(PositionSizer):
             lookback_days: Rolling window in trading days for realized volatility
                 estimate. Default 63 (~3 months). Shorter windows are more
                 responsive to volatility regime changes but noisier.
-            vol_cap: Maximum realized volatility allowed before capping. Default
-                0.50 (50%/yr). Prevents excessively small positions during unusually
-                calm volatility regimes. Also prevents extreme leverage if the
-                lookback period happened to be unusually low-vol.
+            vol_floor: Smallest annualized volatility the sizer divides by. Default
+                0.05 (5%/yr). A calm lookback window cannot produce a position
+                larger than target_annual_vol * equity / vol_floor, so the
+                leverage of a quiet regime is bounded.
             min_notional: Minimum position size in USD. Default 0.0 (no floor).
                 Applied after volatility scaling.
             max_notional: Maximum position size in USD. Default None (no ceiling).
@@ -113,7 +126,7 @@ class VolatilityScaledSizer(PositionSizer):
         """
         self._target_annual_vol = target_annual_vol
         self._lookback_days = lookback_days
-        self._vol_cap = vol_cap
+        self._vol_floor = vol_floor
         self._min_notional = min_notional
         self._max_notional = max_notional
         self._realized_vol: float = float("nan")  # populated by configure()
@@ -133,40 +146,38 @@ class VolatilityScaledSizer(PositionSizer):
             ohlcv: NormalizedOHLCV DataFrame from DataLoader.load().
                 Uses the 'close' column to compute daily close-to-close returns.
         """
-        returns = ohlcv["close"].pct_change()
+        returns = price_return(ohlcv["close"])
 
-        # TD-C fix: rolling point-in-time vol Series — no look-ahead
-        self._vol_series = (
+        # Rolling volatility, shifted by one bar: the estimate at bar t ends with
+        # the return of bar t-1. Leading bars stay NaN and are sized at zero.
+        sigma = (
             returns.rolling(window=self._lookback_days, min_periods=20)
             .std()
             .mul(np.sqrt(252))
+            .shift(1)
         )
-        # bfill: early bars (<20 obs) get first valid estimate — not future data
-        # ffill: propagate forward through any remaining NaN
-        self._vol_series = self._vol_series.bfill().ffill()
+        self._vol_series = sigma.clip(lower=self._vol_floor)
 
-        # Apply vol cap to series (self._vol_cap confirmed to exist from Task 0a)
-        if self._vol_cap is not None:
-            self._vol_series = self._vol_series.clip(upper=self._vol_cap)
-
-        # Keep scalar as fallback (backward compat — uses last available estimate)
+        # Scalar fallback for callers that pass no date: the latest estimate
         self._realized_vol = float(self._vol_series.iloc[-1])
 
         self._logger.info(
             "VolatilityScaledSizer: configured — realized_vol=%.4f "
-            "(lookback=%d days, cap=%.2f, target_vol=%.4f)",
+            "(lookback=%d days, floor=%.2f, target_vol=%.4f)",
             self._realized_vol if not math.isnan(self._realized_vol) else -1.0,
             self._lookback_days,
-            self._vol_cap,
+            self._vol_floor,
             self._target_annual_vol,
         )
 
     def compute_realized_vol(self, ohlcv: pd.DataFrame) -> float:
         """Compute annualized realized volatility from close price series.
 
-        Uses the most recent lookback_days of daily close-to-close returns.
-        Applies vol_cap: if raw realized vol exceeds the cap, the cap is used
-        instead. This prevents excessively small positions in calm regimes.
+        Uses the most recent lookback_days of daily close-to-close price returns
+        (see src.core.returns.price_return). This is the latest estimate, not a
+        point-in-time estimate for an earlier bar.
+        Applies vol_floor: if raw realized vol is below the floor, the floor is
+        used instead.
 
         Args:
             ohlcv: NormalizedOHLCV DataFrame. Must contain 'close' column.
@@ -174,7 +185,7 @@ class VolatilityScaledSizer(PositionSizer):
         Returns:
             Annualized realized volatility as decimal fraction (e.g. 0.15 = 15%/yr).
             NaN if: 'close' column absent, or fewer than lookback_days + 1 rows.
-            Capped at vol_cap if raw annual vol exceeds it.
+            Raised to vol_floor if raw annual vol is below it.
         """
         if "close" not in ohlcv.columns:
             self._logger.warning(
@@ -183,7 +194,7 @@ class VolatilityScaledSizer(PositionSizer):
             )
             return float("nan")
 
-        daily_returns = ohlcv["close"].pct_change().dropna()
+        daily_returns = price_return(ohlcv["close"]).dropna()
 
         if len(daily_returns) < self._lookback_days:
             self._logger.warning(
@@ -202,13 +213,14 @@ class VolatilityScaledSizer(PositionSizer):
 
         annual_vol = daily_std * math.sqrt(252)
 
-        if annual_vol > self._vol_cap:
+        if annual_vol < self._vol_floor:
             self._logger.debug(
-                "VolatilityScaledSizer: raw vol %.4f exceeds cap %.4f — applying cap",
+                "VolatilityScaledSizer: raw vol %.4f is below floor %.4f — "
+                "applying floor",
                 annual_vol,
-                self._vol_cap,
+                self._vol_floor,
             )
-            annual_vol = self._vol_cap
+            annual_vol = self._vol_floor
 
         return annual_vol
 
@@ -274,6 +286,19 @@ class VolatilityScaledSizer(PositionSizer):
             pit_vol = self._realized_vol  # backward compat: no date provided
 
         return self.size(signal, equity, realized_vol=pit_vol)
+
+    def describe(self) -> dict[str, object]:
+        """Return the parameters that define this sizer, as plain values."""
+        return {
+            "sizer": "volatility_scaled",
+            "target_annual_vol": float(self._target_annual_vol),
+            "lookback_days": int(self._lookback_days),
+            "vol_floor": float(self._vol_floor),
+            "min_notional": float(self._min_notional),
+            "max_notional": (
+                None if self._max_notional is None else float(self._max_notional)
+            ),
+        }
 
     @property
     def realized_vol(self) -> float:

@@ -176,7 +176,9 @@ def _run_portfolio_task(
                 )
 
         if request.sizing_method == "volatility_scaled":
-            sizer: PositionSizer = VolatilityScaledSizer(target_annual_vol=0.15)
+            sizer: PositionSizer = VolatilityScaledSizer(
+                target_annual_vol=request.target_annual_vol
+            )
         else:
             sizer = FixedNotionalSizer(notional_usd=request.notional_usd)
 

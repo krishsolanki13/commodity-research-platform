@@ -993,7 +993,7 @@ def describe_sizer(sizer: Any, config: Any) -> dict[str, Any]:
             "class": "VolatilityScaledSizer",
             "target_annual_vol": float(sizer.target_annual_vol),
             "lookback_days": int(sizer.lookback_days),
-            "vol_cap": float(sizer._vol_cap),
+            "vol_floor": float(sizer._vol_floor),
             "min_notional": float(sizer._min_notional),
             "max_notional": None if max_notional is None else float(max_notional),
             "source": "argument",
