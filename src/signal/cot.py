@@ -1,7 +1,7 @@
 """CFTC COT positioning signal — contrarian commodity sentiment.
 
-Net speculative positioning (non-commercial longs minus shorts) from the
-CFTC COT report is a widely-used sentiment indicator. The signal is
+Net speculative positioning (Managed Money longs minus shorts) from the
+CFTC COT disaggregated report is a widely-used sentiment indicator. The signal is
 contrarian: crowded long positions (high percentile rank) suggest a
 reversal downward; crowded short positions suggest a reversal upward.
 
@@ -13,11 +13,17 @@ Signal generation:
 Data source: CFTC COT Disaggregated Futures report (weekly).
 Run scripts/acquire_cot_data.py to refresh data.
 
-COT data is weekly. Signal is forward-filled to daily frequency:
-Tuesday COT release applies to all trading days until next Tuesday.
+COT data is weekly. A report describes a Tuesday (its report date) but the
+CFTC publishes it on the Friday at 15:30 Eastern (later in a holiday week or
+after a lapse in appropriations). The signal therefore aligns each weekly value
+on its effective date, the first business day after the release, and carries
+it forward to every daily bar on or after that date until the next report
+takes effect. A bar before the first effective date is flat. Nothing is
+back-filled, so a daily value never depends on a report that was not yet
+published.
 
-Brent crude has no CFTC COT data (ICE London contract) — returns flat
-signal for Brent without raising an exception.
+Brent crude uses the NYMEX Brent Last Day contract (CFTC code 06765T), which
+starts on 2011-10-18; before that date the Brent signal is flat.
 """
 
 from __future__ import annotations
@@ -27,11 +33,38 @@ from typing import TYPE_CHECKING
 
 import pandas as pd
 
+from src.data.release_calendar import cot_release_table
+
 if TYPE_CHECKING:
     from src.core.config import Config
     from src.research.feature_frame import FeatureFrame
 
 logger = logging.getLogger(__name__)
+
+
+def _effective_index(cot_df: pd.DataFrame, report_index: pd.Index) -> pd.DatetimeIndex:
+    """Effective dates of the given report dates, in the same time zone.
+
+    Uses the effective_date column of the processed file. A file without that
+    column (built before the publication-date build) gets its effective dates
+    from the release calendar, so the signal never aligns on the report date.
+    """
+    zone = getattr(report_index, "tz", None)
+    if "effective_date" in cot_df.columns:
+        effective = pd.DatetimeIndex(cot_df.loc[report_index, "effective_date"])
+    else:
+        logger.warning(
+            "COTPositioningSignal: no effective_date column in the COT data; "
+            "dates taken from the release calendar."
+        )
+        naive_reports = pd.DatetimeIndex(report_index)
+        if zone is not None:
+            naive_reports = naive_reports.tz_localize(None)
+        table = cot_release_table(naive_reports).set_index("report_date")
+        effective = pd.DatetimeIndex(table.loc[naive_reports, "effective_date"])
+        if zone is not None:
+            effective = effective.tz_localize(zone)
+    return effective
 
 
 class COTPositioningSignal:
@@ -41,7 +74,8 @@ class COTPositioningSignal:
     net speculative positioning relative to historical levels.
 
     The percentile rank is pre-computed by scripts/acquire_cot_data.py
-    using a 52-week rolling window.
+    using a 52-week rolling window. The processed file also carries the
+    publication dates; the signal aligns on effective_date.
 
     Args:
         config: Platform Config (required by SignalGenerator convention).
@@ -81,7 +115,7 @@ class COTPositioningSignal:
             pd.Series of {+1.0, 0.0, -1.0} indexed by trading-day DatetimeIndex.
             series.name = self.name (DEV-EM7-2).
             Returns flat zero signal if COT data unavailable for the asset
-            (Brent, missing acquisition, or insufficient history).
+            (missing acquisition or insufficient history).
         """
         from src.data.cot_loader import COTDataLoader  # noqa: PLC0415
 
@@ -126,9 +160,13 @@ class COTPositioningSignal:
         weekly_signal[pct_rank > self._upper_pct] = -1.0  # overcrowded long → short
         weekly_signal[pct_rank < self._lower_pct] = 1.0  # overcrowded short → long
 
-        # Forward-fill weekly signal to daily trading calendar.
-        # Tuesday COT release applies to all trading days until the next Tuesday.
+        # Re-index the weekly values from the report date to the effective date
+        # (the first business day after the CFTC release), then forward-fill to
+        # the daily trading calendar: an as-of join, never a back-fill.
         # DEV-EM7-4 pattern: reindex to union, ffill, reindex to target dates.
+        weekly_signal.index = _effective_index(cot_df, pct_rank.index)
+        weekly_signal = weekly_signal.sort_index()
+        weekly_signal = weekly_signal[~weekly_signal.index.duplicated(keep="last")]
         daily_signal = (
             weekly_signal.reindex(dates_index.union(weekly_signal.index))
             .ffill()

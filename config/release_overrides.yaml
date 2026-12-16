@@ -1,0 +1,193 @@
+# Publication-date overrides for the alternative-data series.
+#
+# A row here replaces the rule of src/data/release_calendar.py for the report
+# dates that it lists. Every row names the page that it was taken from.
+#
+#   verified: true    the date is stated in the page named in source_url.
+#   verified: false   the date is derived from a statement on that page (a
+#                     stated cadence or a "by this week" statement) and is
+#                     the latest date that the statement allows, so that a
+#                     signal never acts earlier than the data was available.
+#                     A row whose source_kind is republished_copy is never
+#                     verified: true, because the cftc.gov page was not read.
+#   source_kind       primary = a cftc.gov page that was read;
+#                     republished_copy = a verbatim republication of a CFTC
+#                     announcement (the cftc.gov page itself was not read);
+#                     derived = computed from the cadence stated on the page.
+#
+# Report dates are the as-of dates of the COT report (a Tuesday, or the
+# Monday before when the Tuesday is a federal holiday). A row may list two
+# candidate as-of dates for one report when the holiday rule leaves it open.
+schema_version: 1
+cot:
+  # The CFTC publishes twice a week from 16 Dec 2026 (data of Monday on
+  # Wednesday, data of Wednesday on Friday; release 9336-26). The calendar
+  # models the Tuesday-and-Friday regime only and refuses report dates from
+  # the first semiweekly as-of date on.
+  semiweekly_from_report_date: "2026-12-14"
+  overrides:
+    # Lapse in appropriations, 1 Oct to 17 Oct 2013.
+    - report_dates: ["2013-10-01"]
+      release_date: "2013-10-25"
+      verified: true
+      source_kind: primary
+      source_url: https://www.cftc.gov/PressRoom/PressReleases/6745-13
+      note: First delayed COT report, stated as 25 Oct 2013 (it would have been published 4 Oct 2013).
+    - report_dates: ["2013-10-08", "2013-10-15"]
+      release_date: "2013-11-01"
+      verified: false
+      source_kind: derived
+      source_url: https://www.cftc.gov/PressRoom/PressReleases/6745-13
+      note: The release says two more delayed reports in the week of 28 Oct 2013; the Friday of that week is the latest plausible date.
+    - report_dates: ["2013-10-22", "2013-10-29"]
+      release_date: "2013-11-08"
+      verified: false
+      source_kind: derived
+      source_url: https://www.cftc.gov/PressRoom/PressReleases/6745-13
+      note: The release says at least two more in the week of 4 Nov 2013 and the normal schedule by the 8 Nov 2013 release date; 8 Nov is the latest plausible date.
+    # Lapse in appropriations, 22 Dec 2018 to 25 Jan 2019. The last report
+    # before the lapse (data of 18 Dec 2018) was published on 21 Dec 2018.
+    # The release states: the report scheduled for 28 Dec 2018 is expected on
+    # Fri 1 Feb 2019, then one report on a Tuesday and one on a Friday each
+    # week until current. The dates below follow that cadence in order.
+    - report_dates: ["2018-12-24", "2018-12-25"]
+      release_date: "2019-02-01"
+      verified: true
+      source_kind: primary
+      source_url: https://www.cftc.gov/PressRoom/PressReleases/7864-19
+      note: Stated date of the report originally scheduled for 28 Dec 2018.
+    - report_dates: ["2018-12-31", "2019-01-01"]
+      release_date: "2019-02-05"
+      verified: false
+      source_kind: derived
+      source_url: https://www.cftc.gov/PressRoom/PressReleases/7864-19
+      note: Second report of the stated cadence (Tuesday).
+    - report_dates: ["2019-01-08"]
+      release_date: "2019-02-08"
+      verified: false
+      source_kind: derived
+      source_url: https://www.cftc.gov/PressRoom/PressReleases/7864-19
+      note: Third report of the stated cadence (Friday).
+    - report_dates: ["2019-01-15"]
+      release_date: "2019-02-12"
+      verified: false
+      source_kind: derived
+      source_url: https://www.cftc.gov/PressRoom/PressReleases/7864-19
+      note: Fourth report of the stated cadence (Tuesday).
+    - report_dates: ["2019-01-22"]
+      release_date: "2019-02-15"
+      verified: false
+      source_kind: derived
+      source_url: https://www.cftc.gov/PressRoom/PressReleases/7864-19
+      note: Fifth report of the stated cadence (Friday).
+    - report_dates: ["2019-01-29"]
+      release_date: "2019-02-19"
+      verified: false
+      source_kind: derived
+      source_url: https://www.cftc.gov/PressRoom/PressReleases/7864-19
+      note: Sixth report of the stated cadence (Tuesday).
+    - report_dates: ["2019-02-05"]
+      release_date: "2019-02-22"
+      verified: false
+      source_kind: derived
+      source_url: https://www.cftc.gov/PressRoom/PressReleases/7864-19
+      note: Seventh report of the stated cadence (Friday).
+    - report_dates: ["2019-02-12"]
+      release_date: "2019-02-26"
+      verified: false
+      source_kind: derived
+      source_url: https://www.cftc.gov/PressRoom/PressReleases/7864-19
+      note: Eighth report of the stated cadence (Tuesday).
+    - report_dates: ["2019-02-19"]
+      release_date: "2019-03-01"
+      verified: false
+      source_kind: derived
+      source_url: https://www.cftc.gov/PressRoom/PressReleases/7864-19
+      note: Ninth report of the stated cadence (Friday).
+    - report_dates: ["2019-02-26"]
+      release_date: "2019-03-05"
+      verified: false
+      source_kind: derived
+      source_url: https://www.cftc.gov/PressRoom/PressReleases/7864-19
+      note: Tenth report of the stated cadence (Tuesday); the report of 5 Mar 2019 follows on the normal Friday.
+    # Lapse in appropriations, 1 Oct to 12 Nov 2025. Dates of the catch-up
+    # schedule announced on 18 Nov 2025 and revised on 9 Dec 2025; the
+    # announcement text is republished by Mondo Visione.
+    - report_dates: ["2025-09-30"]
+      release_date: "2025-11-19"
+      verified: false
+      source_kind: republished_copy
+      source_url: https://mondovisione.com/news/cftc-to-accelerate-publication-of-backlogged-cot-data-2025129
+      note: First catch-up publication, Wednesday 19 Nov 2025 (original date 3 Oct 2025).
+    - report_dates: ["2025-10-07"]
+      release_date: "2025-11-21"
+      verified: false
+      source_kind: republished_copy
+      source_url: https://mondovisione.com/news/cftc-to-accelerate-publication-of-backlogged-cot-data-2025129
+      note: Original date 10 Oct 2025.
+    - report_dates: ["2025-10-14"]
+      release_date: "2025-11-25"
+      verified: false
+      source_kind: republished_copy
+      source_url: https://mondovisione.com/news/cftc-to-accelerate-publication-of-backlogged-cot-data-2025129
+      note: Original date 17 Oct 2025.
+    - report_dates: ["2025-10-21"]
+      release_date: "2025-12-02"
+      verified: false
+      source_kind: republished_copy
+      source_url: https://mondovisione.com/news/cftc-to-accelerate-publication-of-backlogged-cot-data-2025129
+      note: Original date 24 Oct 2025.
+    - report_dates: ["2025-10-28"]
+      release_date: "2025-12-05"
+      verified: false
+      source_kind: republished_copy
+      source_url: https://mondovisione.com/news/cftc-to-accelerate-publication-of-backlogged-cot-data-2025129
+      note: Original date 31 Oct 2025.
+    - report_dates: ["2025-11-04"]
+      release_date: "2025-12-09"
+      verified: false
+      source_kind: republished_copy
+      source_url: https://mondovisione.com/news/cftc-to-accelerate-publication-of-backlogged-cot-data-2025129
+      note: Original date 7 Nov 2025.
+    - report_dates: ["2025-11-10", "2025-11-11"]
+      release_date: "2025-12-10"
+      verified: false
+      source_kind: republished_copy
+      source_url: https://mondovisione.com/news/cftc-to-accelerate-publication-of-backlogged-cot-data-2025129
+      note: Original date 14 Nov 2025; the as-of date is Monday 10 Nov because Tuesday 11 Nov is a federal holiday.
+    - report_dates: ["2025-11-18"]
+      release_date: "2025-12-12"
+      verified: false
+      source_kind: republished_copy
+      source_url: https://mondovisione.com/news/cftc-to-accelerate-publication-of-backlogged-cot-data-2025129
+      note: Original date 21 Nov 2025.
+    - report_dates: ["2025-11-25"]
+      release_date: "2025-12-15"
+      verified: false
+      source_kind: republished_copy
+      source_url: https://mondovisione.com/news/cftc-to-accelerate-publication-of-backlogged-cot-data-2025129
+      note: Original date 1 Dec 2025.
+    - report_dates: ["2025-12-02"]
+      release_date: "2025-12-17"
+      verified: false
+      source_kind: republished_copy
+      source_url: https://mondovisione.com/news/cftc-to-accelerate-publication-of-backlogged-cot-data-2025129
+      note: Original date 5 Dec 2025.
+    - report_dates: ["2025-12-09"]
+      release_date: "2025-12-19"
+      verified: false
+      source_kind: republished_copy
+      source_url: https://mondovisione.com/news/cftc-to-accelerate-publication-of-backlogged-cot-data-2025129
+      note: Original date 12 Dec 2025.
+    - report_dates: ["2025-12-16"]
+      release_date: "2025-12-23"
+      verified: false
+      source_kind: republished_copy
+      source_url: https://mondovisione.com/news/cftc-to-accelerate-publication-of-backlogged-cot-data-2025129
+      note: Original date 19 Dec 2025.
+    - report_dates: ["2025-12-23"]
+      release_date: "2025-12-31"
+      verified: false
+      source_kind: republished_copy
+      source_url: https://mondovisione.com/news/cftc-commitments-of-traders-release-schedule-update-20251219
+      note: Special announcement of 19 Dec 2025 (federal holiday on 25 Dec and office closures on 24 and 26 Dec) moved this report from 29 Dec to 31 Dec 2025.

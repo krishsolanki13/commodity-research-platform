@@ -1,14 +1,18 @@
 """CFTC COT (Commitments of Traders) data loader.
 
-Downloads, parses, and stores weekly CFTC COT disaggregated futures data.
-Net speculative position = non-commercial longs - non-commercial shorts.
+Reads the weekly CFTC COT disaggregated futures data that
+scripts/acquire_cot_data.py downloads, parses and stores.
+Net speculative position = Managed Money longs - Managed Money shorts.
 
 Data source: https://www.cftc.gov (public, free, no API key)
 Storage: data/processed/cot/{asset}.parquet
 
-COT data is weekly (Tuesday release). Forward-fill to daily when used
-in signal generation. The net speculative position is the primary
-sentiment indicator for commodity mean-reversion signals.
+Each row is indexed by the report date (the Tuesday the data describes, or the
+Monday before when that Tuesday is a federal holiday). The columns
+release_date and effective_date give the day the CFTC published the report and
+the first business day on which it may drive a position; signals align on
+effective_date. The net speculative position is the primary sentiment
+indicator for commodity mean-reversion signals.
 """
 
 from __future__ import annotations
@@ -20,14 +24,27 @@ import pandas as pd
 
 logger = logging.getLogger(__name__)
 
-# CFTC market names per platform asset identifier.
-# Confirmed from actual COT data — update if column values differ after Task 0a.
+# CFTC contract market code per platform asset identifier. The code is stable
+# across the years; the market name is not (the 2010 to 2014 files carry a
+# trailing space and other names), so the acquisition script selects by code.
+COT_CONTRACT_CODES: dict[str, str] = {
+    "gold": "088691",
+    "silver": "084691",
+    "copper": "085692",
+    "wti": "067651",
+    "natural_gas": "023651",
+    "brent": "06765T",
+}
+
+# CFTC market names per platform asset identifier, as of the 2022 and later
+# files. Metadata only: the acquisition script does not select rows by name.
 COT_MARKET_MAP: dict[str, str] = {
     "gold": "GOLD - COMMODITY EXCHANGE INC.",
     "silver": "SILVER - COMMODITY EXCHANGE INC.",
     "copper": "COPPER- #1 - COMMODITY EXCHANGE INC.",
     "wti": "WTI-PHYSICAL - NEW YORK MERCANTILE EXCHANGE",
     "natural_gas": "NAT GAS NYME - NEW YORK MERCANTILE EXCHANGE",
+    "brent": "BRENT LAST DAY - NEW YORK MERCANTILE EXCHANGE",
 }
 
 _COT_DIR = Path("data/processed/cot")
@@ -48,15 +65,17 @@ class COTDataLoader:
             asset: Platform asset identifier (e.g. 'gold').
 
         Returns:
-            DataFrame with DatetimeIndex (UTC, weekly) and columns:
-              net_speculative, long_specs, short_specs, percentile_rank
-            Empty DataFrame if no COT data for the asset.
+            DataFrame with DatetimeIndex (UTC, weekly, the report date) and
+            columns: net_speculative, long_specs, short_specs, percentile_rank,
+            and from the publication-date build report_date, release_date,
+            effective_date, release_verified, release_basis, contract_code and
+            market_name. Empty DataFrame if no COT data for the asset.
         """
         parquet_path = _COT_DIR / f"{asset}.parquet"
         if not parquet_path.exists():
             logger.warning(
                 "COTDataLoader: no COT data for '%s' at %s. "
-                "Run scripts/acquire_cot_data.py to download.",
+                "Run scripts/acquire_cot_data.py to build it.",
                 asset,
                 parquet_path,
             )

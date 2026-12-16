@@ -21,6 +21,11 @@ SKIP_NO_EIA = pytest.mark.skipif(
     reason="EIA data not acquired",
 )
 
+SKIP_NO_BRENT_COT = pytest.mark.skipif(
+    not Path("data/processed/cot/brent.parquet").exists(),
+    reason="Brent COT not acquired",
+)
+
 
 @SKIP_NO_COT
 def test_cot_endpoint_returns_200_for_gold() -> None:
@@ -32,11 +37,14 @@ def test_cot_endpoint_returns_200_for_gold() -> None:
     assert len(data["records"]) > 0
 
 
-def test_cot_endpoint_brent_returns_unavailable() -> None:
-    """Brent has no CFTC COT data — available=False."""
+@SKIP_NO_BRENT_COT
+def test_cot_endpoint_brent_returns_records() -> None:
+    """Brent COT (contract code 06765T, from 2011) is available once acquired."""
     response = client.get("/api/system/data/cot?asset=brent")
     assert response.status_code == 200
-    assert response.json()["available"] is False
+    data = response.json()
+    assert data["available"] is True
+    assert len(data["records"]) > 0
 
 
 @SKIP_NO_EIA
