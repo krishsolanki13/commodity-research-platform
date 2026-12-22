@@ -191,3 +191,87 @@ cot:
       source_kind: republished_copy
       source_url: https://mondovisione.com/news/cftc-commitments-of-traders-release-schedule-update-20251219
       note: Special announcement of 19 Dec 2025 (federal holiday on 25 Dec and office closures on 24 and 26 Dec) moved this report from 29 Dec to 31 Dec 2025.
+# EIA Weekly Petroleum Status Report. A row replaces the Wednesday rule of
+# src/data/release_calendar.py for the weekly periods that it lists. A period
+# is the Friday that ends the week of the data. The rule already reproduces every
+# holiday-shifted week that the EIA release schedule lists for 2025 and 2026, so
+# only weeks that the rule gets wrong are listed here.
+#
+#   release_date     the day the report was published (or, for an unverified row,
+#                    the latest day that the source allows).
+#   effective_date   optional; the first day a signal may use the data. Absent
+#                    means the release date, which is right for a release before
+#                    the futures settlement. A release after the settlement
+#                    names the next business day.
+#   verified: true   the date is stated on an eia.gov page that was read.
+#   verified: false  the date comes from a trade-press report or is derived from
+#                    one; the eia.gov page was not read.
+#   source_kind      primary = an eia.gov page that was read;
+#                    secondary = a trade-press report of the release.
+eia:
+  overrides:
+    # Hurricane Sandy: no release on Wednesday 31 Oct 2012; the agency hoped for Thursday.
+    - periods: ["2012-10-26"]
+      release_date: "2012-11-01"
+      verified: false
+      source_kind: secondary
+      source_url: "https://www.forexlive.com/news/!/us-data-eia-weekly-petroleum-status-report-will-20121031"
+      note: Stated as hoped-for Thursday 1 Nov 2012 depending on storm damage; the actual date was not read.
+    # Christmas and New Year's Day 2012 and 2013: two days later than normal.
+    - periods: ["2012-12-21"]
+      release_date: "2012-12-28"
+      verified: false
+      source_kind: secondary
+      source_url: "https://www.spglobal.com/energy/en/pricing-benchmarks/our-methodology/subscriber-notes/121812-eia-api-weekly-oil-stats-delayed-for-christmas-new-year"
+      note: The note says the weekly data are two days later than normal in the Christmas week; the Wednesday of that week is 26 Dec 2012.
+    - periods: ["2012-12-28"]
+      release_date: "2013-01-04"
+      verified: false
+      source_kind: secondary
+      source_url: "https://www.spglobal.com/energy/en/pricing-benchmarks/our-methodology/subscriber-notes/121812-eia-api-weekly-oil-stats-delayed-for-christmas-new-year"
+      note: The note says the weekly data are two days later than normal in the New Year's week; the Wednesday of that week is 2 Jan 2013.
+    # Lapse in appropriations, 1 Oct to 17 Oct 2013. No report on 9 Oct or 16 Oct;
+    # the report of Monday 21 Oct 2013 carried the week ended 11 Oct.
+    - periods: ["2013-10-04"]
+      release_date: "2013-10-21"
+      verified: false
+      source_kind: secondary
+      source_url: "https://247wallst.com/energy-economy/2013/10/21/gains-continue-in-u-s-crude-supply/"
+      note: No report was published on 9 Oct 2013; the first report after the lapse is the one of 21 Oct 2013, the latest plausible date for this week.
+    - periods: ["2013-10-11"]
+      release_date: "2013-10-21"
+      verified: false
+      source_kind: secondary
+      source_url: "https://247wallst.com/energy-economy/2013/10/21/gains-continue-in-u-s-crude-supply/"
+      note: Released on Monday 21 Oct 2013, five days after the Wednesday of that week.
+    # National day of mourning, Wednesday 5 Dec 2018: the report came a day later.
+    - periods: ["2018-11-30"]
+      release_date: "2018-12-06"
+      verified: false
+      source_kind: secondary
+      source_url: "https://www.ogj.com/articles/2018/12/eia-us-crude-inventories-down-7-3-million-bbl.html"
+      note: The federal government was closed on 5 Dec 2018, which is not a federal holiday of the rule.
+    # Christmas 2018: the government was closed on 24 and 25 Dec.
+    - periods: ["2018-12-21"]
+      release_date: "2018-12-28"
+      verified: false
+      source_kind: secondary
+      source_url: "https://www.ogj.com/articles/2018/12/eia-us-crude-inventories-virtually-unchanged.html"
+      note: Released two days later than normal, on Friday 28 Dec 2018.
+    # Outage of June 2022: the report of 23 Jun was not published; the report of
+    # 29 Jun carried both weeks (EIA statement of 28 Jun 2022).
+    - periods: ["2022-06-17", "2022-06-24"]
+      release_date: "2022-06-29"
+      verified: true
+      source_kind: primary
+      source_url: https://www.eia.gov/pressroom/releases/press506.php
+      note: The release of 29 Jun 2022 includes the data for the week ended 17 Jun, which would have been published on 23 Jun, and for the week ended 24 Jun.
+    # Christmas 2025: the report was scheduled for Monday 29 Dec 2025 at 10:30 and
+    # was published after the market close, more than six hours late.
+    - periods: ["2025-12-19"]
+      release_date: "2025-12-29"
+      effective_date: "2025-12-30"
+      verified: false
+      source_kind: secondary
+      source_url: "https://tankterminals.com/news/us-crude-fuel-inventories-rose-in-the-week-ended-december-19-eia-says/"
+      note: Published on Monday 29 Dec 2025 after the oil market had closed, so the first day that a signal may use it is Tuesday 30 Dec 2025.
