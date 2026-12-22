@@ -546,6 +546,28 @@ class DataStatusResponse(BaseModel):
     total_flags: int
 
 
+class AltDataCoverage(BaseModel):
+    """First and last dates, rows and release basis of one processed COT or EIA file."""
+
+    asset: str
+    source: Literal["cot", "eia"]
+    available: bool
+    rows: int
+    first_report_date: str | None  # COT report date; EIA week-ending period
+    last_report_date: str | None
+    first_effective_date: str | None  # first day a value may drive a position
+    last_effective_date: str | None
+    series_id: str | None  # EIA series id; COT contract market code
+    proxy: bool | None  # True when the series is a stated proxy; None if not stated
+    release_verified_share: float | None  # share of rows with a verified release date
+    message: str
+
+
+class AltDataCoverageResponse(BaseModel):
+    source: Literal["cot", "eia"]
+    assets: list[AltDataCoverage]
+
+
 class IngestRequest(BaseModel):
     asset: str | None = None  # None = ingest all 6 assets
 

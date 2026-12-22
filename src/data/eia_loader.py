@@ -1,17 +1,27 @@
 """EIA petroleum inventory data loader.
 
-Loads weekly EIA petroleum storage data for WTI and Brent crude.
-Computes inventory surprise = actual_change - 5-year seasonal average change.
+Loads the weekly U.S. commercial crude oil stocks that
+scripts/acquire_eia_data.py downloads from the EIA API v2 and processes.
+
+EIA series (Weekly Petroleum Status Report, thousand barrels):
+    WCESTUS1  U.S. ending stocks of crude oil excluding the Strategic Petroleum
+              Reserve (commercial stocks). It is the series of the WTI asset.
+
+Brent proxy: there is no weekly EIA series for North Sea stocks. The Brent asset
+uses the same series WCESTUS1 as a stated proxy. The reason is the link between
+the two crude benchmarks through U.S. exports (free since December 2015) and the
+arbitrage between WTI and Brent: a build or a draw of U.S. commercial stocks
+moves both prices in the same direction. It is an approximation and not a
+measure of North Sea supply; the processed Brent file carries proxy = True.
 
 Data source: EIA API v2 (https://api.eia.gov/v2/)
-Storage: data/processed/eia/{asset}.parquet
+Storage: data/processed/eia/{asset}.parquet, indexed by the period (the Friday
+that ends the week of the data). The columns release_date and effective_date
+give the day the EIA published the report and the first day on which it may
+drive a position; signals align on effective_date.
 
 EIA data is only meaningful for WTI and Brent crude oil.
 EIAInventorySignal returns flat zero for all other assets.
-
-Known limitation: WCSSTUS1 (Cushing crude stocks) is used as a Brent
-proxy. Cushing is the WTI delivery point; it is not a direct measure
-of North Sea/Brent supply. This is documented as an approximation.
 """
 
 from __future__ import annotations
@@ -25,13 +35,19 @@ logger = logging.getLogger(__name__)
 
 _EIA_DIR = Path("data/processed/eia")
 
+# The one EIA series that both crude assets read.
+EIA_STOCKS_SERIES = "WCESTUS1"
+
 # EIA series IDs per platform asset
 EIA_SERIES_MAP: dict[str, str] = {
-    "wti": "WCRSTUS1",  # US crude oil stocks (weekly, thousand barrels)
-    "brent": "WCSSTUS1",  # Cushing crude stocks as Brent proxy (known limitation)
+    "wti": EIA_STOCKS_SERIES,  # U.S. commercial crude stocks excluding the SPR
+    "brent": EIA_STOCKS_SERIES,  # the same series as a stated proxy for Brent
 }
 
-# Public constant — used by signal generator and API router.
+# Assets whose series is a stated proxy and not a direct measure.
+EIA_PROXY_ASSETS: frozenset[str] = frozenset({"brent"})
+
+# Public constant - used by signal generator and API router.
 # Derived from EIA_SERIES_MAP so there is a single source of truth.
 EIA_SUPPORTED_ASSETS: frozenset[str] = frozenset(EIA_SERIES_MAP.keys())
 
@@ -51,9 +67,12 @@ class EIADataLoader:
             asset: Platform asset identifier. Only 'wti' and 'brent' have data.
 
         Returns:
-            DataFrame with DatetimeIndex (UTC, weekly) and columns:
-              inventory, inventory_change, surprise, surprise_zscore
-            Empty DataFrame if no EIA data for the asset.
+            DataFrame with DatetimeIndex (UTC, weekly, the period) and columns:
+              inventory, inventory_change, seasonal_baseline, surprise,
+              surprise_zscore, series_id, proxy, period, release_date,
+              effective_date, release_verified, release_basis
+            Files built before the publication-date build lack the columns from
+            seasonal_baseline on. Empty DataFrame if no EIA data for the asset.
         """
         parquet_path = _EIA_DIR / f"{asset}.parquet"
         if not parquet_path.exists():

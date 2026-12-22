@@ -8,6 +8,8 @@ from fastapi import APIRouter, HTTPException, Query
 
 from api.dependencies import KNOWN_ASSETS
 from api.models import (
+    AltDataCoverage,
+    AltDataCoverageResponse,
     AssetDataStatus,
     ConfigResponse,
     COTDataResponse,
@@ -278,6 +280,98 @@ def get_eia_data(asset: str = Query(...)) -> EIADataResponse:
         records=records,
         message=f"{len(records)} weekly EIA records",
     )
+
+
+def _alt_coverage(
+    source: Literal["cot", "eia"], asset: str, df: Any, missing: str
+) -> AltDataCoverage:
+    """Summarise one processed COT or EIA frame; an empty frame means no file."""
+    import pandas as pd  # noqa: PLC0415
+
+    if df.empty:
+        return AltDataCoverage(
+            asset=asset,
+            source=source,
+            available=False,
+            rows=0,
+            first_report_date=None,
+            last_report_date=None,
+            first_effective_date=None,
+            last_effective_date=None,
+            series_id=None,
+            proxy=None,
+            release_verified_share=None,
+            message=missing,
+        )
+
+    def _span(values: Any) -> tuple[str | None, str | None]:
+        stamps = pd.to_datetime(values, utc=True).dropna()
+        if len(stamps) == 0:
+            return None, None
+        return stamps.min().date().isoformat(), stamps.max().date().isoformat()
+
+    first_report, last_report = _span(df.index)
+    first_effective, last_effective = (
+        _span(df["effective_date"]) if "effective_date" in df.columns else (None, None)
+    )
+    id_column = "series_id" if source == "eia" else "contract_code"
+    series_id = str(df[id_column].iloc[0]) if id_column in df.columns else None
+    proxy = bool(df["proxy"].iloc[0]) if "proxy" in df.columns else None
+    share = (
+        float(df["release_verified"].astype(bool).mean())
+        if "release_verified" in df.columns
+        else None
+    )
+    return AltDataCoverage(
+        asset=asset,
+        source=source,
+        available=True,
+        rows=len(df),
+        first_report_date=first_report,
+        last_report_date=last_report,
+        first_effective_date=first_effective,
+        last_effective_date=last_effective,
+        series_id=series_id,
+        proxy=proxy,
+        release_verified_share=share,
+        message=f"{len(df)} weekly {source.upper()} records",
+    )
+
+
+@router.get("/data/cot/coverage", response_model=AltDataCoverageResponse)
+def get_cot_coverage() -> AltDataCoverageResponse:
+    """Dates, rows, contract code and release basis of each processed COT file."""
+    from src.data.cot_loader import COT_CONTRACT_CODES, COTDataLoader  # noqa: PLC0415
+
+    loader = COTDataLoader()
+    assets = [
+        _alt_coverage(
+            "cot",
+            name,
+            loader.load(name),
+            f"No COT data for '{name}'. Run scripts/acquire_cot_data.py.",
+        )
+        for name in sorted(COT_CONTRACT_CODES)
+    ]
+    return AltDataCoverageResponse(source="cot", assets=assets)
+
+
+@router.get("/data/eia/coverage", response_model=AltDataCoverageResponse)
+def get_eia_coverage() -> AltDataCoverageResponse:
+    """Dates, rows, series id, proxy flag and release basis of each EIA file."""
+    from src.data.eia_loader import EIA_SUPPORTED_ASSETS, EIADataLoader  # noqa: PLC0415
+
+    loader = EIADataLoader()
+    assets = [
+        _alt_coverage(
+            "eia",
+            name,
+            loader.load(name),
+            f"No EIA data for '{name}'. Run scripts/acquire_eia_data.py.",
+        )
+        for name in sorted(EIA_SUPPORTED_ASSETS)
+    ]
+    return AltDataCoverageResponse(source="eia", assets=assets)
 
 
 @router.post("/ingest", response_model=IngestResponse, status_code=202)
