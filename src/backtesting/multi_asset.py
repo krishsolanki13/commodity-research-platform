@@ -14,12 +14,14 @@ from __future__ import annotations
 
 import logging
 import math
+from dataclasses import replace
 from datetime import UTC, date, datetime
 from typing import TYPE_CHECKING, Any
 
 import pandas as pd
 
 from src.backtesting.engine import VectorizedBacktester
+from src.backtesting.run_record import build_run_record
 from src.core.config import Config
 from src.core.types import BacktestResult, MultiAssetBacktestResult
 from src.data.loader import DataLoader
@@ -240,6 +242,7 @@ class MultiAssetRunner:
 
         # Step 4: Evaluate signal quality (ADR-010 requirement)
         signal_evaluation = None
+        evaluation_error: str | None = None
         try:
             signal_evaluation = SignalEvaluator(asset).evaluate(raw_signal, ohlcv)
             if (
@@ -252,7 +255,8 @@ class MultiAssetRunner:
                     asset,
                     signal_evaluation.ic,
                 )
-        except ValueError:
+        except ValueError as exc:
+            evaluation_error = f"{type(exc).__name__}: {exc}"
             self._logger.debug(
                 "MultiAssetRunner: %s — IC evaluation skipped (insufficient data)",
                 asset,
@@ -277,8 +281,19 @@ class MultiAssetRunner:
             sizer=sizer,
         ).run(position_signal, ohlcv)
 
-        # Step 7: Attach signal evaluation
+        # Step 7: Attach signal evaluation and the record of the run
         result.signal_evaluation = signal_evaluation
+        result.metadata = replace(
+            result.metadata,
+            **build_run_record(
+                result.metadata,
+                config=self._config,
+                ohlcv=ohlcv,
+                rule=rule,
+                signal_gen=signal_gen,
+                evaluation_error=evaluation_error,
+            ),
+        )
 
         return result
 

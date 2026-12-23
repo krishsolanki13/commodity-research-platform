@@ -142,3 +142,59 @@ def test_validation_parameters_are_refused(client: TestClient) -> None:
     }
 
     assert client.post("/api/validation/run", json=body).status_code == 422
+
+
+def test_preview_answers_422_when_the_levels_are_out_of_order(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import pandas as pd
+
+    from api.main import app
+    from src.data.loader import DataLoader
+
+    days = pd.bdate_range("2023-01-02", periods=200, tz="UTC")
+    close = pd.Series(range(100, 300), index=days, dtype="float64")
+    frame = pd.DataFrame(
+        {"open": close, "high": close, "low": close, "close": close, "volume": 1.0}
+    )
+    monkeypatch.setattr(DataLoader, "load", lambda *args, **kwargs: frame)
+
+    response = TestClient(app).post(
+        "/api/signals/generate",
+        json={
+            "asset": "gold",
+            "strategy": "momentum",
+            "params": {"entry_threshold": 0.5, "exit_threshold": 1.0},
+        },
+    )
+
+    assert response.status_code == 422
+    assert "exit" in response.text
+
+
+def test_evaluate_answers_422_when_the_levels_are_out_of_order(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import pandas as pd
+
+    from api.main import app
+    from src.data.loader import DataLoader
+
+    days = pd.bdate_range("2023-01-02", periods=200, tz="UTC")
+    close = pd.Series(range(100, 300), index=days, dtype="float64")
+    frame = pd.DataFrame(
+        {"open": close, "high": close, "low": close, "close": close, "volume": 1.0}
+    )
+    monkeypatch.setattr(DataLoader, "load", lambda *args, **kwargs: frame)
+
+    response = TestClient(app).post(
+        "/api/signals/evaluate",
+        json={
+            "asset": "gold",
+            "strategy": "momentum",
+            "params": {"entry_threshold": 0.5, "exit_threshold": 1.0},
+        },
+    )
+
+    assert response.status_code == 422
+    assert "exit" in response.text

@@ -19,8 +19,10 @@ run provenance).
 
 from __future__ import annotations
 
+import functools
 import importlib.metadata
 import logging
+import re
 import subprocess
 from typing import TypedDict
 
@@ -124,6 +126,28 @@ def get_package_versions(packages: list[str] | None = None) -> dict[str, str]:
             versions[pkg] = "unknown"
 
     return versions
+
+
+def get_all_package_versions() -> dict[str, str]:
+    """Return the version of every installed distribution.
+
+    Returns:
+        Dict mapping normalised distribution name to version. The first
+        distribution found on the path wins, as it does for an import.
+    """
+    return dict(_installed_versions())
+
+
+@functools.cache
+def _installed_versions() -> tuple[tuple[str, str], ...]:
+    """Scan the installed distributions once per process."""
+    found: dict[str, str] = {}
+    for distribution in importlib.metadata.distributions():
+        name = distribution.metadata["Name"]
+        if name:
+            key = re.sub("[-_.]+", "-", str(name)).lower()
+            found.setdefault(key, str(distribution.version))
+    return tuple(sorted(found.items()))
 
 
 def capture() -> ProvenanceSnapshot:

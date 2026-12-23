@@ -212,3 +212,45 @@ def test_portfolio_runner_applies_the_resolved_levels(
     )
 
     assert seen == [{"entry": 1.5, "exit": 0.25, "entry_short": 1.5}]
+
+
+def test_rsi_levels_change_the_positions() -> None:
+    from src.core.config import Config
+    from src.validation.trials import _position_hash, backtest_returns
+
+    rng = np.random.default_rng(5)
+    close = 100.0 + rng.normal(0.0, 0.8, size=600).cumsum()
+    ohlcv = pd.DataFrame(
+        {
+            "open": np.r_[close[0], close[:-1]],
+            "high": close + 0.5,
+            "low": close - 0.5,
+            "close": close,
+            "volume": 1000.0,
+        },
+        index=pd.bdate_range("2019-01-02", periods=600, tz="UTC"),
+    )
+    config = Config.load("config/")
+    held = {}
+    for low, high in ((30.0, 70.0), (20.0, 80.0)):
+        params = {
+            "period": 14,
+            "oversold_threshold": low,
+            "overbought_threshold": high,
+        }
+        _, held[low] = backtest_returns("gold", "rsi_reversion", params, ohlcv, config)
+
+    assert _position_hash(held[30.0]) != _position_hash(held[20.0])
+    entries = {key: int((series.diff() != 0).sum()) for key, series in held.items()}
+    assert entries[30.0] != entries[20.0]
+
+
+def test_validation_path_uses_the_resolver_for_new_configurations() -> None:
+    from src.validation.trials import _positions_for
+
+    raw = pd.Series([0.3, 0.6, 0.3, 0.1, -0.1], dtype="float64")
+
+    assert _positions_for("momentum", {}, raw).tolist() == [0, 1, 1, 1, 0]
+    assert _positions_for("momentum", {}, raw, 0.0).tolist() == [1, 1, 1, 1, -1]
+    legacy = _positions_for("momentum", {"signal_threshold": 0.2}, raw)
+    assert legacy.tolist() == [1, 1, 1, 0, 0]

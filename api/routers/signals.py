@@ -449,6 +449,7 @@ def _run_signal_pipeline(
     from src.data.loader import DataLoader  # noqa: PLC0415
     from src.research.feature_frame import FeatureFrame  # noqa: PLC0415
     from src.research.pipeline import FeaturePipeline  # noqa: PLC0415
+    from src.signal.entry_rules import resolve_entry_rule  # noqa: PLC0415
     from src.signal.position import PositionSignalConstructor  # noqa: PLC0415
 
     cfg = Config.load()
@@ -467,8 +468,16 @@ def _run_signal_pipeline(
 
     raw_signal = signal_gen.generate(feature_frame)
 
-    threshold = params.get("signal_threshold", 0.0)
-    pos_signal = PositionSignalConstructor().build(raw_signal, threshold=threshold)
+    try:
+        rule = resolve_entry_rule(strategy, params)
+        pos_signal = PositionSignalConstructor().build(
+            raw_signal,
+            entry=rule.entry_long,
+            exit=rule.exit,
+            entry_short=rule.entry_short,
+        )
+    except ValueError as exc:
+        raise ApiError(code="INVALID_PARAMETERS", message=str(exc), status=422) from exc
 
     return ohlcv, raw_signal, pos_signal
 

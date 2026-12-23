@@ -181,7 +181,27 @@ class BacktestMetadata:
     """True if working tree had uncommitted changes at run time."""
 
     package_versions: dict[str, str] = field(default_factory=dict)
-    """Key package versions at run time: pandas, numpy, yfinance, etc."""
+    """Version of every installed distribution at run time."""
+
+    key_package_versions: dict[str, str] = field(default_factory=dict)
+    """Versions of the packages most likely to move a number."""
+
+    sizing: dict[str, Any] | None = None
+    """describe() of the sizer that sized the run."""
+
+    first_bar_used: str | None = None
+    last_bar_used: str | None = None
+
+    # The fields below are filled from build_run_record() by the run paths.
+    entry_rule: dict[str, Any] | None = None
+    ic_gate_override: bool = False
+    evaluation_error: str | None = None
+    data_available: bool | None = None
+    degradation_reason: str | None = None
+    ohlcv_sha256: str | None = None
+    ohlcv_hash_method: str | None = None
+    input_hashes: dict[str, str] = field(default_factory=dict)
+    input_hash_methods: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass

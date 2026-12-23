@@ -27,6 +27,7 @@ from __future__ import annotations
 import datetime
 import itertools
 import logging
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 import pandas as pd
@@ -160,9 +161,11 @@ class SweepRunner:
             build_pipeline_components,  # noqa: PLC0415
         )
         from src.backtesting.run_manager import RunManager  # noqa: PLC0415
+        from src.backtesting.run_record import build_run_record  # noqa: PLC0415
         from src.core.types import SweepRunSummary  # noqa: PLC0415
         from src.performance.report import PerformanceEngine  # noqa: PLC0415
         from src.research.pipeline import FeaturePipeline  # noqa: PLC0415
+        from src.signal.entry_rules import resolve_entry_rule  # noqa: PLC0415
         from src.signal.position import PositionSignalConstructor  # noqa: PLC0415
 
         # Fallback run_id — used in the except block where result was never
@@ -181,8 +184,12 @@ class SweepRunner:
             feature_frame = feature_pipeline.compute(ohlcv, asset=asset)
             raw_signal = signal_gen.generate(feature_frame)
 
+            rule = resolve_entry_rule(strategy_name, parameters)
             position_signal = PositionSignalConstructor().build(
-                raw_signal, threshold=0.0
+                raw_signal,
+                entry=rule.entry_long,
+                exit=rule.exit,
+                entry_short=rule.entry_short,
             )
 
             backtester = VectorizedBacktester(
@@ -193,6 +200,16 @@ class SweepRunner:
                 parameters=parameters,
             )
             result = backtester.run(position_signal, ohlcv)
+            result.metadata = replace(
+                result.metadata,
+                **build_run_record(
+                    result.metadata,
+                    config=self._config,
+                    ohlcv=ohlcv,
+                    rule=rule,
+                    signal_gen=signal_gen,
+                ),
+            )
 
             # DEV-EM5-2: PerformanceEngine at src.performance.report
             perf_engine = PerformanceEngine()

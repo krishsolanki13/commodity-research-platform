@@ -4,6 +4,7 @@ import datetime
 import json
 import math
 import traceback
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -171,6 +172,7 @@ def _run_backtest_task(polling_run_id: str, request: BacktestLaunchRequest) -> N
 
         from src.backtesting.engine import VectorizedBacktester  # noqa: PLC0415
         from src.backtesting.run_manager import RunManager  # noqa: PLC0415
+        from src.backtesting.run_record import build_run_record  # noqa: PLC0415
         from src.backtesting.sizing import (  # noqa: PLC0415
             FixedNotionalSizer,
             VolatilityScaledSizer,
@@ -255,6 +257,17 @@ def _run_backtest_task(polling_run_id: str, request: BacktestLaunchRequest) -> N
         )
         backtest_result = backtester.run(pos_signal, ohlcv)
         backtest_result.signal_evaluation = signal_evaluation
+        backtest_result.metadata = replace(
+            backtest_result.metadata,
+            **build_run_record(
+                backtest_result.metadata,
+                config=cfg,
+                ohlcv=ohlcv,
+                rule=rule,
+                signal_gen=signal_gen,
+                ic_gate_override=se_data is None,
+            ),
+        )
 
         perf_report = PerformanceEngine().compute(backtest_result)
 

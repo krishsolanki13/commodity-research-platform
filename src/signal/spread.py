@@ -31,7 +31,7 @@ from __future__ import annotations
 
 import logging
 import math
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import pandas as pd
@@ -76,6 +76,7 @@ class WTIBrentSpreadSignal:
         self._config = config
         self._lookback = lookback
         self._threshold = threshold
+        self.run_facts: dict[str, Any] = {}
 
     @property
     def name(self) -> str:
@@ -114,22 +115,39 @@ class WTIBrentSpreadSignal:
 
         flat_signal = pd.Series(0.0, index=dates_index, name=self.name)
 
-        # Load WTI and Brent continuous OHLCV
-        try:
-            loader = DataLoader(self._config)
-            wti_ohlcv = loader.load("wti")
-            brent_ohlcv = loader.load(_BRENT_ASSET)
-        except Exception as exc:  # noqa: BLE001
-            logger.warning(
-                "WTIBrentSpreadSignal: failed to load OHLCV data (%s) — "
-                "returning flat signal.",
-                exc,
-            )
+        # Load WTI and Brent continuous OHLCV. Each leg is the history from the
+        # default start to the last bar of the run, and nothing after it.
+        legs: dict[str, pd.DataFrame] = {}
+        inputs: dict[str, pd.DataFrame | None] = {}
+        for leg in ("wti", _BRENT_ASSET):
+            try:
+                history = DataLoader(self._config).load(leg)
+                legs[leg] = history.loc[: dates_index.max()]
+                inputs[f"price_{leg}"] = legs[leg][["close"]]
+            except Exception as exc:  # noqa: BLE001
+                inputs[f"price_{leg}"] = None
+                logger.warning(
+                    "WTIBrentSpreadSignal: failed to load %s OHLCV data (%s); "
+                    "returning flat signal.",
+                    leg,
+                    exc,
+                )
+        if len(legs) < 2:
+            self.run_facts = {
+                "data_available": False,
+                "degradation_reason": "spread_leg_not_available",
+                "inputs": inputs,
+            }
             return flat_signal
+        self.run_facts = {
+            "data_available": True,
+            "degradation_reason": None,
+            "inputs": inputs,
+        }
 
         # Align WTI and Brent on the feature_frame date range
-        wti_close = wti_ohlcv["close"].reindex(dates_index)
-        brent_close = brent_ohlcv["close"].reindex(dates_index)
+        wti_close = legs["wti"]["close"].reindex(dates_index)
+        brent_close = legs[_BRENT_ASSET]["close"].reindex(dates_index)
 
         # Forward-fill to handle minor date mismatches (different exchange calendars)
         wti_close = wti_close.ffill()
@@ -138,6 +156,7 @@ class WTIBrentSpreadSignal:
         # Require sufficient aligned data
         valid = wti_close.notna() & brent_close.notna()
         if valid.sum() < self._lookback + 10:
+            self.run_facts["degradation_reason"] = "spread_window_too_short"
             logger.warning(
                 "WTIBrentSpreadSignal: insufficient aligned data "
                 "(%d valid dates, need > %d) — returning flat signal.",

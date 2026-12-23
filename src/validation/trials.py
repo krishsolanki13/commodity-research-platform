@@ -30,7 +30,11 @@ from src.backtesting.engine import VectorizedBacktester
 from src.backtesting.pipeline_builder import build_pipeline_components
 from src.research.feature_frame import FeatureFrame
 from src.research.pipeline import FeaturePipeline
-from src.signal.entry_rules import LEGACY_PARAMETER_NAMES
+from src.signal.entry_rules import (
+    LEGACY_PARAMETER_NAMES,
+    resolve_entry_rule,
+    resolve_legacy_entry_rule,
+)
 from src.signal.position import PositionSignalConstructor
 from src.validation.inference import (
     effective_trials,
@@ -499,14 +503,24 @@ def _positions_for(
     raw_signal: pd.Series,
     threshold: float | None = None,
 ) -> pd.Series:
-    """Discretise a raw signal into a position series using the flat-zone width."""
-    _ = strategy_name
-    t = (
-        float(threshold)
-        if threshold is not None
-        else float(params.get("signal_threshold", 0.0))
+    """Discretise a raw signal with the entry rule of a configuration.
+
+    An explicit threshold wins: it is the replay of a run that was built at 0
+    whatever its parameters said. Otherwise a stored signal_threshold is
+    replayed as it was applied, and every other configuration by the resolver.
+    """
+    constructor = PositionSignalConstructor()
+    if threshold is not None:
+        return constructor.build(raw_signal, threshold=float(threshold))
+    rule = resolve_legacy_entry_rule(params)
+    if rule is None:
+        rule = resolve_entry_rule(strategy_name, params)
+    return constructor.build(
+        raw_signal,
+        entry=rule.entry_long,
+        exit=rule.exit,
+        entry_short=rule.entry_short,
     )
-    return PositionSignalConstructor().build(raw_signal, threshold=t)
 
 
 # ── Executed positions (does not call _positions_for) ────────────────────────
