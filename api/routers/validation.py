@@ -24,6 +24,7 @@ from api.models import (
     ValidationStatusResponse,
     WalkForwardFoldResponse,
 )
+from api.parameter_validation import validate_strategy_params
 from src.core.provenance import as_json_fields
 
 if TYPE_CHECKING:
@@ -326,6 +327,8 @@ async def launch_validation(
     Retrieve results with GET /api/validation/{id}/report once complete.
     """
     import datetime  # noqa: PLC0415
+
+    validate_strategy_params(request.strategy_name, request.parameters)
 
     now = datetime.datetime.now(datetime.UTC)
     validation_run_id = (

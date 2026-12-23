@@ -24,6 +24,7 @@ from api.models import (
     SweepRunSummaryResponse,
     SweepStatusResponse,
 )
+from api.parameter_validation import validate_param_grid
 from src.core.provenance import as_json_fields
 
 logger = logging.getLogger(__name__)
@@ -266,6 +267,8 @@ async def launch_sweep(
             status_code=422,
             detail="param_grid produces 0 combinations — check that all lists are non-empty.",
         )
+
+    validate_param_grid(request.strategy_name, request.param_grid)
 
     now = _dt.datetime.now(_dt.UTC)
     sweep_id = (

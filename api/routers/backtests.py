@@ -18,6 +18,7 @@ from api.models import (
     TaskLaunchResponse,
     TaskStatusResponse,
 )
+from api.parameter_validation import validate_strategy_params
 
 router = APIRouter(prefix="/api", tags=["backtests"])
 
@@ -179,6 +180,7 @@ def _run_backtest_task(polling_run_id: str, request: BacktestLaunchRequest) -> N
         from src.performance.report import PerformanceEngine  # noqa: PLC0415
         from src.research.feature_frame import FeatureFrame  # noqa: PLC0415
         from src.research.pipeline import FeaturePipeline  # noqa: PLC0415
+        from src.signal.entry_rules import resolve_entry_rule  # noqa: PLC0415
         from src.signal.position import PositionSignalConstructor  # noqa: PLC0415
 
         cfg = Config.load()
@@ -225,8 +227,13 @@ def _run_backtest_task(polling_run_id: str, request: BacktestLaunchRequest) -> N
         else:
             signal_evaluation = None
 
-        threshold = request.params.get("signal_threshold", request.signal_threshold)
-        pos_signal = PositionSignalConstructor().build(raw_signal, threshold=threshold)
+        rule = resolve_entry_rule(request.strategy, request.params)
+        pos_signal = PositionSignalConstructor().build(
+            raw_signal,
+            entry=rule.entry_long,
+            exit=rule.exit,
+            entry_short=rule.entry_short,
+        )
 
         sizer: VolatilityScaledSizer | FixedNotionalSizer
         if (
@@ -286,6 +293,7 @@ def launch_backtest(
     signal_evaluation: null is accepted without error — gate
     enforcement is client-side doctrine only (ADR-007).
     """
+    validate_strategy_params(request.strategy, request.params)
     n_contracts = int(request.params.get("n_contracts", 4))
     raise_if_insufficient_curve_coverage(
         request.strategy,

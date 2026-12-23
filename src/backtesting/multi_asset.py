@@ -24,6 +24,7 @@ from src.core.config import Config
 from src.core.types import BacktestResult, MultiAssetBacktestResult
 from src.data.loader import DataLoader
 from src.research.pipeline import FeaturePipeline
+from src.signal.entry_rules import resolve_entry_rule
 from src.signal.evaluation import SignalEvaluator
 from src.signal.position import PositionSignalConstructor
 
@@ -80,7 +81,6 @@ class MultiAssetRunner:
         strategy_name: str,
         parameters: dict[str, Any],
         sizer: PositionSizer | None = None,
-        signal_threshold: float = 0.0,
         from_date: date | None = None,
         to_date: date | None = None,
     ) -> MultiAssetBacktestResult:
@@ -107,8 +107,6 @@ class MultiAssetRunner:
             sizer: Optional PositionSizer override. If None, uses FixedNotionalSizer
                 from config (default $100,000/signal). Pass VolatilityScaledSizer
                 for equal-vol contributions across assets.
-            signal_threshold: Raw signal values within [-threshold, +threshold]
-                produce a flat (0) position. Default 0.0 (no flat zone).
             from_date: Inclusive start date for per-asset OHLCV. None = full history.
             to_date: Inclusive end date for per-asset OHLCV. None = full history.
 
@@ -143,7 +141,6 @@ class MultiAssetRunner:
                     strategy_name=strategy_name,
                     parameters=parameters,
                     sizer=sizer,
-                    signal_threshold=signal_threshold,
                     from_date=from_date,
                     to_date=to_date,
                 )
@@ -204,7 +201,6 @@ class MultiAssetRunner:
         strategy_name: str,
         parameters: dict[str, Any],
         sizer: PositionSizer | None,
-        signal_threshold: float,
         from_date: date | None = None,
         to_date: date | None = None,
     ) -> BacktestResult:
@@ -263,8 +259,12 @@ class MultiAssetRunner:
             )
 
         # Step 5: Construct position signal
+        rule = resolve_entry_rule(strategy_name, parameters)
         position_signal = PositionSignalConstructor().build(
-            raw_signal, threshold=signal_threshold
+            raw_signal,
+            entry=rule.entry_long,
+            exit=rule.exit,
+            entry_short=rule.entry_short,
         )
 
         # Step 6: Run backtest

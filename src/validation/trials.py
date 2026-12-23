@@ -30,6 +30,7 @@ from src.backtesting.engine import VectorizedBacktester
 from src.backtesting.pipeline_builder import build_pipeline_components
 from src.research.feature_frame import FeatureFrame
 from src.research.pipeline import FeaturePipeline
+from src.signal.entry_rules import LEGACY_PARAMETER_NAMES
 from src.signal.position import PositionSignalConstructor
 from src.validation.inference import (
     effective_trials,
@@ -193,21 +194,28 @@ def _is_legacy(params: Mapping[str, Any]) -> bool:
     return True
 
 
-def _validate_config(params: Mapping[str, Any], bounds: StrategyBounds) -> str | None:
+def _validate_config(
+    params: Mapping[str, Any],
+    bounds: StrategyBounds,
+    legacy_names: frozenset[str] = frozenset(),
+) -> str | None:
     """Return the first invalidity reason by parameter name, or None when valid.
 
     A stored configuration is judged by its parameter names and by the types of
     its values. The catalog's minimum and maximum are not applied: a numeric value
     outside them belongs to a configuration that was run, and it is a valid one.
+    A legacy name is one that stored configurations carry and the catalog no
+    longer declares; its value must be numeric.
     """
     for name in sorted(params):
         value = params[name]
-        if name not in bounds.params:
+        if name in bounds.params:
+            numeric = bounds.params[name].kind in ("int", "float")
+        elif name in legacy_names:
+            numeric = True
+        else:
             return f"unknown_parameter:{name}"
-        bound = bounds.params[name]
-        if bound.kind in ("int", "float") and (
-            isinstance(value, bool) or not isinstance(value, int | float)
-        ):
+        if numeric and (isinstance(value, bool) or not isinstance(value, int | float)):
             return f"not_numeric:{name}"
     return None
 
@@ -349,7 +357,12 @@ class TrialRegistry:
             params = group["params"]
             n_runs = group["n_runs"]
             legacy = _is_legacy(params)
-            reason = _validate_config(params, bounds) if bounds is not None else None
+            legacy_names = LEGACY_PARAMETER_NAMES.get(strategy_name, frozenset())
+            reason = (
+                _validate_config(params, bounds, legacy_names)
+                if bounds is not None
+                else None
+            )
 
             if legacy:
                 run_name_list: list[str] = group["run_name_list"]
