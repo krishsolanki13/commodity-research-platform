@@ -21,6 +21,7 @@ _CASES = {
     "momentum": {"lookback_period": 20, "entry_threshold": 0.8},
     "rsi_reversion": {"period": 14, "oversold_threshold": 35.0},
     "donchian_breakout": {"channel_period": 20},
+    "wti_brent_spread": {"lookback": 63, "gate": "none"},
 }
 
 
@@ -50,9 +51,15 @@ def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Config:
         "runs": str(tmp_path / "runs"),
     }
     monkeypatch.setattr(Config, "load", lambda *args, **kwargs: copy.copy(config))
-    path = tmp_path / "processed" / "continuous" / "gold.parquet"
-    path.parent.mkdir(parents=True)
-    _prices().to_parquet(path)
+    folder = tmp_path / "processed" / "continuous"
+    folder.mkdir(parents=True)
+    _prices().to_parquet(folder / "gold.parquet")
+    wti = _prices(seed=11)
+    noise = np.random.default_rng(3).normal(0.0, 0.6, size=len(wti))
+    brent = wti.copy()
+    brent["close"] = brent["close"] + 2.0 + noise
+    wti.to_parquet(folder / "wti.parquet")
+    brent.to_parquet(folder / "brent.parquet")
     return config
 
 
@@ -89,34 +96,35 @@ def test_every_path_holds_the_same_positions(
     from src.validation.trials import backtest_returns
 
     params = _CASES[strategy]
+    asset = "wti" if strategy == "wti_brent_spread" else "gold"
     poll = f"poll_paths_{strategy}"
     state.register(poll)
     # A cost that is not the configured one: the replay must take it from the run.
     costs = {"commission_per_trade": 12.5} if strategy == "ema_crossover" else {}
     request = BacktestLaunchRequest(
-        asset="gold", strategy=strategy, params=params, **costs
+        asset=asset, strategy=strategy, params=params, **costs
     )
     _run_backtest_task(poll, request)
     assert state.get(poll)["status"] == "complete", state.get(poll)
-    (run_dir,) = Path(env.paths["runs"]).glob(f"*_{strategy}_gold")
+    (run_dir,) = Path(env.paths["runs"]).glob(f"*_{strategy}_{asset}")
     single = _stored(env, run_dir.name)
     assert any(single), "the case must trade"
     # Exit 0 is the replay rebuilding the same inputs and the same equity curve.
     assert _replay_code(run_dir.name, env.paths["runs"], monkeypatch) == 0
 
-    portfolio = MultiAssetRunner(env).run(["gold"], strategy, params)
-    assert _direction(portfolio.asset_results["gold"].positions) == single
+    portfolio = MultiAssetRunner(env).run([asset], strategy, params)
+    assert _direction(portfolio.asset_results[asset].positions) == single
 
     grid = {name: [value] for name, value in params.items()}
-    sweep = SweepRunner(env).run_sweep("gold", strategy, grid, f"paths_{strategy}")
+    sweep = SweepRunner(env).run_sweep(asset, strategy, grid, f"paths_{strategy}")
     assert sweep.runs[0].status == "complete"
     assert _stored(env, sweep.runs[0].run_id) == single
 
-    ohlcv = DataLoader(env).load("gold")
-    _, validation = backtest_returns("gold", strategy, params, ohlcv, env)
+    ohlcv = DataLoader(env).load(asset)
+    _, validation = backtest_returns(asset, strategy, params, ohlcv, env)
     # The validation path returns the signal; the stored series trades it at the
     # next open, one bar later.
     assert [0, *_direction(validation)[:-1]] == single
 
-    _, _, preview = _run_signal_pipeline("gold", strategy, params, None, None)
+    _, _, preview = _run_signal_pipeline(asset, strategy, params, None, None)
     assert _direction(preview) == _direction(validation)

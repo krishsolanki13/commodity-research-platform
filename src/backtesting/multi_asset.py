@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING, Any
 import pandas as pd
 
 from src.backtesting.engine import VectorizedBacktester
-from src.backtesting.run_record import build_run_record
+from src.backtesting.run_record import build_run_record, gate_status_of
 from src.core.config import Config
 from src.core.types import BacktestResult, MultiAssetBacktestResult
 from src.data.loader import DataLoader
@@ -283,6 +283,7 @@ class MultiAssetRunner:
 
         # Step 7: Attach signal evaluation and the record of the run
         result.signal_evaluation = signal_evaluation
+        result.gate_status = gate_status_of(signal_gen)
         result.metadata = replace(
             result.metadata,
             **build_run_record(

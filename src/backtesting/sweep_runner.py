@@ -161,7 +161,10 @@ class SweepRunner:
             build_pipeline_components,  # noqa: PLC0415
         )
         from src.backtesting.run_manager import RunManager  # noqa: PLC0415
-        from src.backtesting.run_record import build_run_record  # noqa: PLC0415
+        from src.backtesting.run_record import (  # noqa: PLC0415
+            build_run_record,
+            gate_status_of,
+        )
         from src.core.types import SweepRunSummary  # noqa: PLC0415
         from src.performance.report import PerformanceEngine  # noqa: PLC0415
         from src.research.pipeline import FeaturePipeline  # noqa: PLC0415
@@ -200,6 +203,7 @@ class SweepRunner:
                 parameters=parameters,
             )
             result = backtester.run(position_signal, ohlcv)
+            result.gate_status = gate_status_of(signal_gen)
             result.metadata = replace(
                 result.metadata,
                 **build_run_record(

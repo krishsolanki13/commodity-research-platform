@@ -8,7 +8,8 @@ attribute named run_facts, set by generate():
 
     {"data_available": bool | None,
      "degradation_reason": str | None,
-     "inputs": {input name: the frame it read, or None if it did not load}}
+     "inputs": {input name: the frame it read, or None if it did not load},
+     "gate_status": month, tau, p, open (only a signal with a gate)}
 
 An input name that starts with "price_" is a price series.
 """
@@ -72,6 +73,12 @@ def contract_store_sha256(folder: Path) -> str:
         for path in sorted(files, key=lambda item: item.name)
     ]
     return hashlib.sha256(chr(10).join(lines).encode("utf-8")).hexdigest()
+
+
+def gate_status_of(signal_gen: object) -> pd.DataFrame | None:
+    """Return the gate of each month, for a signal that states one."""
+    facts = getattr(signal_gen, "run_facts", None)
+    return facts.get("gate_status") if isinstance(facts, Mapping) else None
 
 
 def build_run_record(

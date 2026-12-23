@@ -267,7 +267,10 @@ def _load_strategy_catalog() -> list[StrategyMeta]:
                     name="gate",
                     kind="str",
                     default="expanding",
-                    description="Cointegration gate: expanding or none",
+                    description=(
+                        "ADF on the 1:1 spread (known cointegrating vector): "
+                        "expanding or none"
+                    ),
                 ),
                 ParamSpec(
                     name="gate_alpha",
@@ -409,6 +412,9 @@ def _build_signal_pipeline(
             config=Config.load(),
             lookback=int(params.get("lookback", 63)),
             threshold=float(params.get("threshold", 1.0)),
+            gate=str(params.get("gate", "expanding")),
+            gate_alpha=float(params.get("gate_alpha", 0.05)),
+            gate_min_obs=int(params.get("gate_min_obs", 252)),
         )
 
     if strategy == "cot_positioning":
@@ -588,6 +594,7 @@ def _evaluate_signal_sync(request: SignalEvaluateRequest) -> SignalEvaluateRespo
         strategy=request.strategy,
         params=request.params,
         evaluation=eval_data,
+        adf_table=raw_signal.attrs.get("adf_table"),
     )
 
 

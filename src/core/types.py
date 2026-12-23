@@ -222,6 +222,8 @@ class BacktestResult:
     pnl_series: pd.Series
     metadata: BacktestMetadata
     signal_evaluation: SignalEvaluation | None = None
+    # WTI-Brent spread only: month, tau, p, open. None without a gate.
+    gate_status: pd.DataFrame | None = None
 
 
 @dataclass

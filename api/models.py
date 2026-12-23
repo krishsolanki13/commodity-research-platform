@@ -215,11 +215,23 @@ class SignalEvaluateRequest(BaseModel):
     to_date: str | None = None
 
 
+class AdfRow(BaseModel):
+    """ADF on the 1:1 spread (known cointegrating vector) over one period."""
+
+    label: str
+    start: str  # first bar of the period, ISO date
+    end: str  # last bar of the period, ISO date
+    n_obs: int
+    tau: float | None  # None under gate_min_obs observations
+    p_value: float | None
+
+
 class SignalEvaluateResponse(BaseModel):
     asset: str
     strategy: str
     params: dict[str, Any]
     evaluation: SignalEvaluationData
+    adf_table: list[AdfRow] | None = None  # WTI-Brent spread only
 
 
 SIGNAL_THRESHOLD_MESSAGE = (

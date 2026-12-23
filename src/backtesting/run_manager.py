@@ -60,7 +60,8 @@ class RunManager:
         """Persist a BacktestResult to data/runs/{run_id}/.
 
         Writes: params.json, trades.parquet, equity_curve.parquet,
-        pnl_series.parquet, positions.parquet. Does NOT write
+        pnl_series.parquet, positions.parquet, and gate_status.parquet for a
+        run whose signal has a gate. Does NOT write
         metrics.json — that is Module 6's responsibility.
         """
         run_dir = Path(self._config.paths["runs"]) / backtest_result.run_id
@@ -91,6 +92,11 @@ class RunManager:
         backtest_result.positions.to_frame(name="position").to_parquet(
             run_dir / "positions.parquet", engine="pyarrow"
         )
+
+        if backtest_result.gate_status is not None:
+            backtest_result.gate_status.to_parquet(
+                run_dir / "gate_status.parquet", engine="pyarrow", index=False
+            )
 
         self._logger.info(
             "RunManager: saved run %s to %s (%d trades)",

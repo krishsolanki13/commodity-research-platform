@@ -82,6 +82,9 @@ def _build_full_pipeline(
             config=Config.load(),
             lookback=int(params.get("lookback", 63)),
             threshold=float(params.get("threshold", 1.0)),
+            gate=str(params.get("gate", "expanding")),
+            gate_alpha=float(params.get("gate_alpha", 0.05)),
+            gate_min_obs=int(params.get("gate_min_obs", 252)),
         )
 
     if strategy == "cot_positioning":
@@ -172,7 +175,10 @@ def _run_backtest_task(polling_run_id: str, request: BacktestLaunchRequest) -> N
 
         from src.backtesting.engine import VectorizedBacktester  # noqa: PLC0415
         from src.backtesting.run_manager import RunManager  # noqa: PLC0415
-        from src.backtesting.run_record import build_run_record  # noqa: PLC0415
+        from src.backtesting.run_record import (  # noqa: PLC0415
+            build_run_record,
+            gate_status_of,
+        )
         from src.backtesting.sizing import (  # noqa: PLC0415
             FixedNotionalSizer,
             VolatilityScaledSizer,
@@ -257,6 +263,7 @@ def _run_backtest_task(polling_run_id: str, request: BacktestLaunchRequest) -> N
         )
         backtest_result = backtester.run(pos_signal, ohlcv)
         backtest_result.signal_evaluation = signal_evaluation
+        backtest_result.gate_status = gate_status_of(signal_gen)
         backtest_result.metadata = replace(
             backtest_result.metadata,
             **build_run_record(

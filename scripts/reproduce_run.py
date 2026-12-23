@@ -18,7 +18,8 @@ Exit codes:
 
 A legacy run is one saved without input hashes. It is replayed over its
 recorded window at levels of 0, or by its stored signal_threshold where the
-stored positions show that the threshold was applied.
+stored positions show that the threshold was applied. A legacy spread run is
+replayed without a gate.
 """
 
 from __future__ import annotations
@@ -109,9 +110,15 @@ def _replay(run_dir: Path) -> int:
         end=datetime.date.fromisoformat(stored["data_end"]),
     )
 
+    used = {**_DEFAULT_PARAMETERS.get(strategy, {}), **parameters}
+    # A legacy spread run had one gate over its whole window, which the current
+    # signal does not build; it is replayed without a gate.
+    legacy_spread = legacy and strategy == "wti_brent_spread"
+    if legacy_spread:
+        used["gate"] = "none"
     indicators, signal_gen = build_pipeline_components(
         strategy_name=strategy,
-        parameters={**_DEFAULT_PARAMETERS.get(strategy, {}), **parameters},
+        parameters=used,
         config=config,
     )
     frame = FeaturePipeline(indicators).compute(ohlcv, asset=asset)
@@ -171,6 +178,8 @@ def _replay(run_dir: Path) -> int:
             print("REPRODUCED: legacy run, partial replay: inputs not recorded")
             return 0
         print("MISMATCH: legacy run: cause not known")
+        if legacy_spread:
+            print("the spread gate of that time is not reproduced")
         return 5
 
     record = build_run_record(

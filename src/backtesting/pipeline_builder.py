@@ -87,6 +87,9 @@ def build_pipeline_components(
             config=config,
             lookback=int(parameters.get("lookback", 63)),
             threshold=float(parameters.get("threshold", 1.0)),
+            gate=str(parameters.get("gate", "expanding")),
+            gate_alpha=float(parameters.get("gate_alpha", 0.05)),
+            gate_min_obs=int(parameters.get("gate_min_obs", 252)),
         )
 
     if strategy_name == "cot_positioning":
