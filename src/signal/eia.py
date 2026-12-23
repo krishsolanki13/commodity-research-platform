@@ -30,7 +30,7 @@ was not yet published.
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pandas as pd
 
@@ -96,6 +96,7 @@ class EIAInventorySignal:
     ) -> None:
         self._config = config
         self._threshold = threshold
+        self.run_facts: dict[str, Any] = {}
 
     @property
     def name(self) -> str:
@@ -125,6 +126,12 @@ class EIAInventorySignal:
 
         flat = pd.Series(0.0, index=dates_index, name=self.name)
 
+        self.run_facts = {
+            "data_available": False,
+            "degradation_reason": "eia_not_available",
+            "inputs": {"eia_frame": None},
+        }
+
         if asset not in _EIA_SUPPORTED_ASSETS:
             logger.info(
                 "EIAInventorySignal: '%s' is not a crude oil asset - "
@@ -144,6 +151,14 @@ class EIAInventorySignal:
                 asset,
             )
             return flat
+
+        read_columns = [
+            name
+            for name in ("surprise_zscore", "effective_date")
+            if name in eia_df.columns
+        ]
+        # Unless the rows of the run can be picked out below, all rows count.
+        self.run_facts["inputs"] = {"eia_frame": eia_df[read_columns]}
 
         if "surprise_zscore" not in eia_df.columns:
             logger.warning(
@@ -176,6 +191,15 @@ class EIAInventorySignal:
         # day the EIA published the report), then forward-fill to the daily
         # trading calendar: an as-of join, never a back-fill.
         weekly_signal.index = _effective_index(eia_df, zscore.index)
+
+        # The run reads the reports in effect by its last bar.
+        in_window = weekly_signal.index <= dates_index.max()
+        self.run_facts["inputs"] = {
+            "eia_frame": eia_df.loc[zscore.index[in_window], read_columns]
+        }
+        if in_window.any():
+            self.run_facts["data_available"] = True
+            self.run_facts["degradation_reason"] = None
         weekly_signal = weekly_signal.sort_index()
         weekly_signal = weekly_signal[~weekly_signal.index.duplicated(keep="last")]
         daily_signal = (

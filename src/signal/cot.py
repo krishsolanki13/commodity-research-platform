@@ -29,7 +29,7 @@ starts on 2011-10-18; before that date the Brent signal is flat.
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pandas as pd
 
@@ -98,6 +98,7 @@ class COTPositioningSignal:
         self._config = config
         self._upper_pct = upper_pct
         self._lower_pct = lower_pct
+        self.run_facts: dict[str, Any] = {}
 
     @property
     def name(self) -> str:
@@ -125,6 +126,11 @@ class COTPositioningSignal:
 
         flat = pd.Series(0.0, index=dates_index, name=self.name)
 
+        self.run_facts = {
+            "data_available": False,
+            "degradation_reason": "cot_not_available",
+            "inputs": {"cot_frame": None},
+        }
         loader = COTDataLoader()
         cot_df = loader.load(asset)
 
@@ -135,6 +141,14 @@ class COTPositioningSignal:
                 asset,
             )
             return flat
+
+        read_columns = [
+            name
+            for name in ("percentile_rank", "effective_date")
+            if name in cot_df.columns
+        ]
+        # Unless the rows of the run can be picked out below, all rows count.
+        self.run_facts["inputs"] = {"cot_frame": cot_df[read_columns]}
 
         if "percentile_rank" not in cot_df.columns:
             logger.warning(
@@ -165,6 +179,15 @@ class COTPositioningSignal:
         # the daily trading calendar: an as-of join, never a back-fill.
         # DEV-EM7-4 pattern: reindex to union, ffill, reindex to target dates.
         weekly_signal.index = _effective_index(cot_df, pct_rank.index)
+
+        # The run reads the reports in effect by its last bar.
+        in_window = weekly_signal.index <= dates_index.max()
+        self.run_facts["inputs"] = {
+            "cot_frame": cot_df.loc[pct_rank.index[in_window], read_columns]
+        }
+        if in_window.any():
+            self.run_facts["data_available"] = True
+            self.run_facts["degradation_reason"] = None
         weekly_signal = weekly_signal.sort_index()
         weekly_signal = weekly_signal[~weekly_signal.index.duplicated(keep="last")]
         daily_signal = (

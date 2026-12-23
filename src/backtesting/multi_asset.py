@@ -14,16 +14,19 @@ from __future__ import annotations
 
 import logging
 import math
+from dataclasses import replace
 from datetime import UTC, date, datetime
 from typing import TYPE_CHECKING, Any
 
 import pandas as pd
 
 from src.backtesting.engine import VectorizedBacktester
+from src.backtesting.run_record import build_run_record, gate_status_of
 from src.core.config import Config
 from src.core.types import BacktestResult, MultiAssetBacktestResult
 from src.data.loader import DataLoader
 from src.research.pipeline import FeaturePipeline
+from src.signal.entry_rules import resolve_entry_rule
 from src.signal.evaluation import SignalEvaluator
 from src.signal.position import PositionSignalConstructor
 
@@ -80,7 +83,6 @@ class MultiAssetRunner:
         strategy_name: str,
         parameters: dict[str, Any],
         sizer: PositionSizer | None = None,
-        signal_threshold: float = 0.0,
         from_date: date | None = None,
         to_date: date | None = None,
     ) -> MultiAssetBacktestResult:
@@ -107,8 +109,6 @@ class MultiAssetRunner:
             sizer: Optional PositionSizer override. If None, uses FixedNotionalSizer
                 from config (default $100,000/signal). Pass VolatilityScaledSizer
                 for equal-vol contributions across assets.
-            signal_threshold: Raw signal values within [-threshold, +threshold]
-                produce a flat (0) position. Default 0.0 (no flat zone).
             from_date: Inclusive start date for per-asset OHLCV. None = full history.
             to_date: Inclusive end date for per-asset OHLCV. None = full history.
 
@@ -143,7 +143,6 @@ class MultiAssetRunner:
                     strategy_name=strategy_name,
                     parameters=parameters,
                     sizer=sizer,
-                    signal_threshold=signal_threshold,
                     from_date=from_date,
                     to_date=to_date,
                 )
@@ -204,7 +203,6 @@ class MultiAssetRunner:
         strategy_name: str,
         parameters: dict[str, Any],
         sizer: PositionSizer | None,
-        signal_threshold: float,
         from_date: date | None = None,
         to_date: date | None = None,
     ) -> BacktestResult:
@@ -244,6 +242,7 @@ class MultiAssetRunner:
 
         # Step 4: Evaluate signal quality (ADR-010 requirement)
         signal_evaluation = None
+        evaluation_error: str | None = None
         try:
             signal_evaluation = SignalEvaluator(asset).evaluate(raw_signal, ohlcv)
             if (
@@ -256,15 +255,20 @@ class MultiAssetRunner:
                     asset,
                     signal_evaluation.ic,
                 )
-        except ValueError:
+        except ValueError as exc:
+            evaluation_error = f"{type(exc).__name__}: {exc}"
             self._logger.debug(
                 "MultiAssetRunner: %s — IC evaluation skipped (insufficient data)",
                 asset,
             )
 
         # Step 5: Construct position signal
+        rule = resolve_entry_rule(strategy_name, parameters)
         position_signal = PositionSignalConstructor().build(
-            raw_signal, threshold=signal_threshold
+            raw_signal,
+            entry=rule.entry_long,
+            exit=rule.exit,
+            entry_short=rule.entry_short,
         )
 
         # Step 6: Run backtest
@@ -277,8 +281,20 @@ class MultiAssetRunner:
             sizer=sizer,
         ).run(position_signal, ohlcv)
 
-        # Step 7: Attach signal evaluation
+        # Step 7: Attach signal evaluation and the record of the run
         result.signal_evaluation = signal_evaluation
+        result.gate_status = gate_status_of(signal_gen)
+        result.metadata = replace(
+            result.metadata,
+            **build_run_record(
+                result.metadata,
+                config=self._config,
+                ohlcv=ohlcv,
+                rule=rule,
+                signal_gen=signal_gen,
+                evaluation_error=evaluation_error,
+            ),
+        )
 
         return result
 

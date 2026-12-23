@@ -4,7 +4,8 @@ import math
 from typing import Any, Literal
 
 import pandas as pd
-from pydantic import BaseModel, Field, field_serializer
+from pydantic import BaseModel, Field, field_serializer, model_validator
+from pydantic_core import PydanticCustomError
 
 # ── Shared primitives ─────────────────────────────────────────────────────────
 
@@ -214,11 +215,38 @@ class SignalEvaluateRequest(BaseModel):
     to_date: str | None = None
 
 
+class AdfRow(BaseModel):
+    """ADF on the 1:1 spread (known cointegrating vector) over one period."""
+
+    label: str
+    start: str  # first bar of the period, ISO date
+    end: str  # last bar of the period, ISO date
+    n_obs: int
+    tau: float | None  # None under gate_min_obs observations
+    p_value: float | None
+
+
 class SignalEvaluateResponse(BaseModel):
     asset: str
     strategy: str
     params: dict[str, Any]
     evaluation: SignalEvaluationData
+    adf_table: list[AdfRow] | None = None  # WTI-Brent spread only
+
+
+SIGNAL_THRESHOLD_MESSAGE = (
+    "signal_threshold is not accepted; set the entry and exit parameters of the "
+    "strategy (for momentum: entry_threshold, exit_threshold)"
+)
+
+
+def _reject_signal_threshold(data: Any) -> Any:
+    """Refuse the removed request field instead of ignoring it."""
+    if isinstance(data, dict) and "signal_threshold" in data:
+        raise PydanticCustomError(
+            "signal_threshold_not_accepted", SIGNAL_THRESHOLD_MESSAGE
+        )
+    return data
 
 
 # ── Backtests + task lifecycle ─────────────────────────────────────────────────
@@ -236,10 +264,14 @@ class BacktestLaunchRequest(BaseModel):
     sizing_method: Literal["fixed_notional", "volatility_scaled"] = "fixed_notional"
     notional_usd: float = 100_000.0
     target_annual_vol: float | None = None
-    signal_threshold: float = 0.0
     signal_evaluation: SignalEvaluationData | None = None
     # None = IC gate override. The API accepts this without error — gate
     # enforcement is client-side doctrine only (ADR-007).
+
+    @model_validator(mode="before")
+    @classmethod
+    def _no_signal_threshold(cls, data: Any) -> Any:
+        return _reject_signal_threshold(data)
 
 
 class TaskLaunchResponse(BaseModel):
@@ -382,8 +414,12 @@ class PortfolioLaunchRequest(BaseModel):
     slippage_ticks: int = 1
     sizing_method: Literal["fixed_notional", "volatility_scaled"] = "fixed_notional"
     notional_usd: float = 100_000.0
-    signal_threshold: float = 0.0
     target_annual_vol: float = 0.01
+
+    @model_validator(mode="before")
+    @classmethod
+    def _no_signal_threshold(cls, data: Any) -> Any:
+        return _reject_signal_threshold(data)
 
 
 class PortfolioAssetHeadline(BaseModel):

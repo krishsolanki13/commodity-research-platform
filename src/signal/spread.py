@@ -1,40 +1,38 @@
-"""WTI-Brent spread signal — cointegration-based mean reversion in crude oil.
+"""WTI-Brent spread signal: mean reversion of one crude price against the other.
 
-The WTI-Brent spread (WTI price minus Brent price) is cointegrated over the
-long run: transportation costs, quality differentials, and regional supply
-dynamics create a mean-reverting relationship. When the spread widens
-(WTI cheap relative to Brent), mean reversion implies WTI will rise or
-Brent will fall. When the spread narrows, the reverse.
+The spread is WTI minus Brent, one barrel against one barrel. The signal is the
+negated rolling z-score of that spread, traded on WTI:
 
-This signal computes the z-score of the spread over a rolling lookback
-window and returns it as a single-asset signal on WTI:
-  z > +threshold → short WTI (spread too wide, WTI expensive relative to Brent)
-  z < -threshold → long WTI  (spread too narrow, WTI cheap relative to Brent)
+    z > 0  spread above its mean, WTI rich   -> signal negative (short WTI)
+    z < 0  spread below its mean, WTI cheap  -> signal positive (long WTI)
 
-LIMITATION: This is a single-asset approximation. The true spread trade
-is long WTI / short Brent (or vice versa) in equal notional. The Brent
-leg is not tracked in the backtest P&L. The single-asset P&L on WTI
-approximates the spread P&L because WTI and Brent are ~90% correlated —
-but the Sharpe ratio will differ from a true spread strategy.
+The entry rule (src/signal/entry_rules.py) turns the signal into positions.
 
-Cointegration test: Engle-Granger ADF on the spread level. If the spread
-is not cointegrated (ADF p > 0.10), the signal returns all-zero with a
-warning — running a mean-reversion strategy on a non-stationary spread
-is not statistically supported.
+Gate: ADF on the 1:1 spread (known cointegrating vector). With gate="expanding"
+each month is decided on the spread from the default start date to the end of
+the month before it. The gate is open for the month when the MacKinnon p-value
+is below gate_alpha; while it is closed the signal is 0. A month with fewer
+than gate_min_obs observations is closed. gate="none" applies no gate.
+
+LIMITATION: the P&L is one leg. The spread trade is long one crude and short
+the other; the Brent leg is not tracked in the backtest.
 
 References:
-    Engle, R. & Granger, C. (1987). Co-integration and error correction.
-    Econometrica, 55(2), 251-276.
+    Dickey, D. and Fuller, W. (1979). Distribution of the estimators for
+    autoregressive time series with a unit root. JASA, 74, 427-431.
+    MacKinnon, J. (1994). Approximate asymptotic distribution functions for
+    unit-root and cointegration tests. JBES, 12(2), 167-176.
 """
 
 from __future__ import annotations
 
 import logging
 import math
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 import pandas as pd
+from statsmodels.tsa.adfvalues import mackinnonp
 
 if TYPE_CHECKING:
     from src.core.config import Config
@@ -42,29 +40,25 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
-# Asset identifier for Brent crude continuous series.
-# Default: "brent" — update if Task 0b reveals a different identifier
-# (e.g., "crude_brent", "bz", "co").
+# Asset identifier of the Brent continuous series.
 _BRENT_ASSET = "brent"
+
+GATES = ("expanding", "none")
+_TABLE_BLOCK_YEARS = 5
 
 
 class WTIBrentSpreadSignal:
     """WTI-Brent spread mean-reversion signal.
 
-    Generates a z-score signal on WTI based on the rolling z-score of the
-    WTI-Brent price spread. Requires WTI as the primary asset — raises
-    ValueError if called on any other asset.
+    Raises ValueError if it is run on an asset other than WTI.
 
     Args:
-        config: Platform Config for loading Brent OHLCV data.
-        lookback: Rolling window for spread mean and std (default 63 days).
-        threshold: Z-score threshold for signal entry (default 1.0).
-            Note: PositionSignalConstructor.build() applies the final
-            threshold on the returned RawSignal (z-score series).
-
-    Parameters in config/strategies.yaml:
-        lookback: 63    (rolling window in trading days)
-        threshold: 1.0  (z-score entry threshold — passed to build())
+        config: Platform Config used to load the two price series.
+        lookback: Rolling window for the spread mean and std (trading days).
+        threshold: Entry level of |z|. The entry rule applies it, not the signal.
+        gate: "expanding" (point-in-time ADF gate) or "none".
+        gate_alpha: The gate is open when the p-value is below this.
+        gate_min_obs: Spread observations needed before the gate can open.
     """
 
     def __init__(
@@ -72,10 +66,19 @@ class WTIBrentSpreadSignal:
         config: Config,
         lookback: int = 63,
         threshold: float = 1.0,
+        gate: str = "expanding",
+        gate_alpha: float = 0.05,
+        gate_min_obs: int = 252,
     ) -> None:
+        if gate not in GATES:
+            raise ValueError(f"unknown gate: {gate}")
         self._config = config
         self._lookback = lookback
         self._threshold = threshold
+        self._gate = gate
+        self._gate_alpha = gate_alpha
+        self._gate_min_obs = gate_min_obs
+        self.run_facts: dict[str, Any] = {}
 
     @property
     def name(self) -> str:
@@ -83,26 +86,21 @@ class WTIBrentSpreadSignal:
         return "wti_brent_spread"
 
     def generate(self, feature_frame: FeatureFrame) -> pd.Series:
-        """Generate WTI-Brent spread z-score signal.
+        """Generate the spread z-score signal.
 
         Args:
-            feature_frame: FeatureFrame for WTI (from FeaturePipeline([])).
-                Used for date range (feature_frame.data.index) and asset
-                validation (feature_frame.asset).
+            feature_frame: FeatureFrame for WTI. Its index is the run's window.
 
         Returns:
-            pd.Series of z-score values (continuous, not discretized).
-            series.name = self.name per RawSignal (pd.Series type alias) convention.
-            Returns all-zero series if:
-              - Brent data unavailable
-              - Spread is not cointegrated (ADF p > 0.10)
+            The negated z-score, set to 0 in months where the gate is closed.
+            All zeros if a price series did not load or the window is too short.
+            attrs["adf_table"] holds the descriptive ADF table of the window.
 
         Raises:
             ValueError: If feature_frame.asset is not "wti".
         """
         from src.data.loader import DataLoader  # noqa: PLC0415
 
-        # DEV-EM7-3: feature_frame.data.index and .asset
         asset = feature_frame.asset
         dates_index = feature_frame.data.index
 
@@ -114,95 +112,157 @@ class WTIBrentSpreadSignal:
 
         flat_signal = pd.Series(0.0, index=dates_index, name=self.name)
 
-        # Load WTI and Brent continuous OHLCV
-        try:
-            loader = DataLoader(self._config)
-            wti_ohlcv = loader.load("wti")
-            brent_ohlcv = loader.load(_BRENT_ASSET)
-        except Exception as exc:  # noqa: BLE001
-            logger.warning(
-                "WTIBrentSpreadSignal: failed to load OHLCV data (%s) — "
-                "returning flat signal.",
-                exc,
-            )
+        # Each leg is the history from the default start date to the last bar of
+        # the run, and nothing after it.
+        legs: dict[str, pd.DataFrame] = {}
+        inputs: dict[str, pd.DataFrame | None] = {}
+        for leg in ("wti", _BRENT_ASSET):
+            try:
+                history = DataLoader(self._config).load(leg)
+                legs[leg] = history.loc[: dates_index.max()]
+                inputs[f"price_{leg}"] = legs[leg][["close"]]
+            except Exception as exc:  # noqa: BLE001
+                inputs[f"price_{leg}"] = None
+                logger.warning(
+                    "WTIBrentSpreadSignal: failed to load %s OHLCV data (%s); "
+                    "returning flat signal.",
+                    leg,
+                    exc,
+                )
+        if len(legs) < 2:
+            self.run_facts = {
+                "data_available": False,
+                "degradation_reason": "spread_leg_not_available",
+                "inputs": inputs,
+            }
             return flat_signal
+        self.run_facts = {
+            "data_available": True,
+            "degradation_reason": None,
+            "inputs": inputs,
+        }
 
-        # Align WTI and Brent on the feature_frame date range
-        wti_close = wti_ohlcv["close"].reindex(dates_index)
-        brent_close = brent_ohlcv["close"].reindex(dates_index)
+        # Both legs on the run's dates; forward fill covers calendar differences.
+        wti_close = legs["wti"]["close"].reindex(dates_index).ffill()
+        brent_close = legs[_BRENT_ASSET]["close"].reindex(dates_index).ffill()
+        spread = wti_close - brent_close
+        adf_table = self._adf_table(spread.dropna())
 
-        # Forward-fill to handle minor date mismatches (different exchange calendars)
-        wti_close = wti_close.ffill()
-        brent_close = brent_close.ffill()
-
-        # Require sufficient aligned data
-        valid = wti_close.notna() & brent_close.notna()
-        if valid.sum() < self._lookback + 10:
+        valid = int(spread.notna().sum())
+        if valid < self._lookback + 10:
+            self.run_facts["degradation_reason"] = "spread_window_too_short"
             logger.warning(
                 "WTIBrentSpreadSignal: insufficient aligned data "
-                "(%d valid dates, need > %d) — returning flat signal.",
-                valid.sum(),
+                "(%d valid dates, need > %d); returning flat signal.",
+                valid,
                 self._lookback + 10,
             )
+            flat_signal.attrs["adf_table"] = adf_table
             return flat_signal
 
-        # ── Cointegration test (Engle-Granger, numpy-only) ───────────────
-        spread_valid = wti_close[valid] - brent_close[valid]
-        is_cointegrated, adf_stat, adf_pval = self._adf_test(spread_valid)
-
-        logger.info(
-            "WTIBrentSpreadSignal: ADF test — stat=%.4f, p=%.4f, cointegrated=%s",
-            adf_stat,
-            adf_pval,
-            is_cointegrated,
+        rolling = spread.rolling(
+            window=self._lookback,
+            min_periods=max(10, self._lookback // 4),
         )
+        # A window with no dispersion has no z-score.
+        z_score = (spread - rolling.mean()) / rolling.std(ddof=1).replace(
+            0, float("nan")
+        )
+        signal = -z_score.fillna(0.0)
 
-        if not is_cointegrated:
-            logger.warning(
-                "WTIBrentSpreadSignal: spread is NOT cointegrated "
-                "(ADF p=%.4f > 0.10) — returning flat signal. "
-                "Mean-reversion strategy not statistically supported.",
-                adf_pval,
-            )
-            return flat_signal
-
-        # ── Rolling z-score ───────────────────────────────────────────────
-        spread_full = wti_close - brent_close
-
-        rolling_mean = spread_full.rolling(
-            window=self._lookback,
-            min_periods=max(10, self._lookback // 4),
-        ).mean()
-        rolling_std = spread_full.rolling(
-            window=self._lookback,
-            min_periods=max(10, self._lookback // 4),
-        ).std(ddof=1)
-
-        # Z-score: (spread - mean) / std; guard against zero std (flat spread window)
-        z_score = (spread_full - rolling_mean) / rolling_std.replace(0, float("nan"))
-
-        # Fill NaN (initial window, constant spread) with 0
-        z_score = z_score.fillna(0.0)
-
-        # Sign convention (confirmed — EM12 Risk Register §10):
-        #   spread = WTI - Brent
-        #   z_score > 0: spread above mean → WTI expensive → SHORT WTI → signal NEGATIVE
-        #   z_score < 0: spread below mean → WTI cheap    → LONG  WTI → signal POSITIVE
-        #   Therefore: signal = -z_score  (negation is correct)
-        # PositionSignalConstructor applies self._threshold to discretize to {+1, 0, -1}.
-        signal = -z_score
+        if self._gate == "expanding":
+            signal = self._apply_gate(signal, legs)
 
         signal.name = self.name
-
-        n_long = int((signal > self._threshold).sum())
-        n_short = int((signal < -self._threshold).sum())
+        signal.attrs["adf_table"] = adf_table
         logger.info(
             "WTIBrentSpreadSignal: bars above +threshold=%d, below -threshold=%d",
-            n_long,
-            n_short,
+            int((signal > self._threshold).sum()),
+            int((signal < -self._threshold).sum()),
         )
-
         return signal
+
+    def _apply_gate(
+        self, signal: pd.Series, legs: dict[str, pd.DataFrame]
+    ) -> pd.Series:
+        """Set the signal to 0 in closed months and state the gate of each month."""
+        wti = legs["wti"]["close"]
+        brent = legs[_BRENT_ASSET]["close"].reindex(wti.index).ffill()
+        status = self._gate_months((wti - brent).dropna(), signal.index)
+        self.run_facts["gate_status"] = status
+
+        open_months = status.loc[status["open"], "month"]
+        is_open = signal.index.strftime("%Y-%m").isin(open_months)
+        if not is_open.any():
+            self.run_facts["degradation_reason"] = "adf_gate_closed_all_window"
+            logger.warning(
+                "WTIBrentSpreadSignal: the ADF gate is closed on every bar of the "
+                "window; the signal is 0."
+            )
+        return signal.where(is_open, 0.0)
+
+    def _gate_months(
+        self, history: pd.Series, window: pd.DatetimeIndex
+    ) -> pd.DataFrame:
+        """One row per month of the window, decided on the months before it.
+
+        Args:
+            history: The 1:1 spread from the default start date.
+            window: The dates of the run.
+
+        Returns:
+            Columns month (YYYY-MM, the month the gate applies to), tau, p, open.
+            tau and p are missing where the history is under gate_min_obs.
+        """
+        history_months = history.index.strftime("%Y-%m")
+        rows = []
+        for month in window.strftime("%Y-%m").unique():
+            tau, p_value = self._adf_if_long_enough(history[history_months < month])
+            is_open = p_value is not None and p_value < self._gate_alpha
+            rows.append({"month": month, "tau": tau, "p": p_value, "open": is_open})
+        frame = pd.DataFrame(rows, columns=["month", "tau", "p", "open"])
+        return frame.astype({"tau": "float64", "p": "float64", "open": bool})
+
+    def _adf_table(self, spread: pd.Series) -> list[dict[str, Any]] | None:
+        """ADF on the whole window and on five-calendar-year blocks of it.
+
+        Descriptive only: the gate does not read it.
+        """
+        if spread.empty:
+            return None
+        years = spread.index.year
+        first, last = int(years.min()), int(years.max())
+        blocks = [("full window", spread)]
+        for start in range(first, last + 1, _TABLE_BLOCK_YEARS):
+            end = min(start + _TABLE_BLOCK_YEARS - 1, last)
+            part = spread[(years >= start) & (years <= end)]
+            blocks.append((f"{start}-{end}", part))
+
+        rows = []
+        for label, part in blocks:
+            if part.empty:
+                continue
+            tau, p_value = self._adf_if_long_enough(part)
+            rows.append(
+                {
+                    "label": label,
+                    "start": part.index[0].date().isoformat(),
+                    "end": part.index[-1].date().isoformat(),
+                    "n_obs": len(part),
+                    "tau": tau,
+                    "p_value": p_value,
+                }
+            )
+        return rows
+
+    def _adf_if_long_enough(
+        self, series: pd.Series
+    ) -> tuple[float | None, float | None]:
+        """Return (tau, p), or (None, None) under gate_min_obs observations."""
+        if len(series) < self._gate_min_obs:
+            return None, None
+        _, tau, p_value = self._adf_test(series)
+        return tau, p_value
 
     @staticmethod
     def _adf_test(
@@ -211,15 +271,14 @@ class WTIBrentSpreadSignal:
     ) -> tuple[bool, float, float]:
         """Augmented Dickey-Fuller test for stationarity (numpy-only implementation).
 
-        H0: series has a unit root (non-stationary).
-        Reject H0 at p < 0.10 → series is stationary → cointegrated.
+        H0: the series has a unit root.
 
-        Regression: Δy_t = α + β·y_{t-1} + Σγ_i·Δy_{t-i} + ε_t
-        t-statistic on β is the ADF statistic.
-        P-value approximated via MacKinnon (1994) response surface.
+        Regression of the first difference on a constant, the lagged level and
+        lagged differences; the t-statistic of the lagged level is the ADF
+        statistic. The p-value is MacKinnon's for a regression with a constant.
 
         Returns:
-            (is_cointegrated, adf_statistic, p_value)
+            (rejects_at_10_percent, adf_statistic, p_value)
         """
         y = series.dropna().values.astype(float)
         n = len(y)
@@ -238,7 +297,7 @@ class WTIBrentSpreadSignal:
 
         dy_dep = dy[n_lags:]
 
-        x_cols = [y[n_lags:-1]]  # y_{t-1} (lagged level)
+        x_cols = [y[n_lags:-1]]  # lagged level
         for lag in range(1, n_lags + 1):
             x_cols.append(dy[n_lags - lag : n_diff - lag])  # lagged differences
         x_cols.append(np.ones(n_obs))  # intercept
@@ -259,42 +318,11 @@ class WTIBrentSpreadSignal:
             return False, 0.0, 1.0
 
         adf_stat = float(beta[0] / se_beta)
-        pval = _adf_pvalue_approx(adf_stat)
+        pval = _mackinnon_p_value(adf_stat)
 
         return pval < 0.10, adf_stat, pval
 
 
-def _adf_pvalue_approx(adf_stat: float) -> float:
-    """Approximate ADF p-value via MacKinnon (1994) critical value interpolation.
-
-    Piecewise linear interpolation between tabulated critical values for
-    ADF with constant (intercept only). Research-quality approximation —
-    sufficient for binary cointegration screening at p < 0.10.
-    """
-    # (ADF statistic, approximate p-value) pairs from MacKinnon (1994)
-    table = [
-        (-4.38, 0.001),
-        (-3.96, 0.005),
-        (-3.56, 0.01),
-        (-3.22, 0.025),
-        (-2.86, 0.05),
-        (-2.57, 0.10),
-        (-2.23, 0.20),
-        (-1.94, 0.30),
-        (-1.62, 0.40),
-        (-1.28, 0.50),
-    ]
-
-    if adf_stat <= table[0][0]:
-        return 0.001
-    if adf_stat >= table[-1][0]:
-        return 0.99
-
-    for i in range(len(table) - 1):
-        x0, p0 = table[i]
-        x1, p1 = table[i + 1]
-        if x0 <= adf_stat <= x1:
-            t = (adf_stat - x0) / (x1 - x0)
-            return float(p0 + t * (p1 - p0))
-
-    return 0.99
+def _mackinnon_p_value(adf_stat: float) -> float:
+    """MacKinnon p-value of an ADF statistic, constant and one series."""
+    return float(mackinnonp(adf_stat, regression="c", N=1))

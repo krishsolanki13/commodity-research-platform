@@ -30,6 +30,11 @@ from src.backtesting.engine import VectorizedBacktester
 from src.backtesting.pipeline_builder import build_pipeline_components
 from src.research.feature_frame import FeatureFrame
 from src.research.pipeline import FeaturePipeline
+from src.signal.entry_rules import (
+    LEGACY_PARAMETER_NAMES,
+    resolve_entry_rule,
+    resolve_legacy_entry_rule,
+)
 from src.signal.position import PositionSignalConstructor
 from src.validation.inference import (
     effective_trials,
@@ -193,21 +198,28 @@ def _is_legacy(params: Mapping[str, Any]) -> bool:
     return True
 
 
-def _validate_config(params: Mapping[str, Any], bounds: StrategyBounds) -> str | None:
+def _validate_config(
+    params: Mapping[str, Any],
+    bounds: StrategyBounds,
+    legacy_names: frozenset[str] = frozenset(),
+) -> str | None:
     """Return the first invalidity reason by parameter name, or None when valid.
 
     A stored configuration is judged by its parameter names and by the types of
     its values. The catalog's minimum and maximum are not applied: a numeric value
     outside them belongs to a configuration that was run, and it is a valid one.
+    A legacy name is one that stored configurations carry and the catalog no
+    longer declares; its value must be numeric.
     """
     for name in sorted(params):
         value = params[name]
-        if name not in bounds.params:
+        if name in bounds.params:
+            numeric = bounds.params[name].kind in ("int", "float")
+        elif name in legacy_names:
+            numeric = True
+        else:
             return f"unknown_parameter:{name}"
-        bound = bounds.params[name]
-        if bound.kind in ("int", "float") and (
-            isinstance(value, bool) or not isinstance(value, int | float)
-        ):
+        if numeric and (isinstance(value, bool) or not isinstance(value, int | float)):
             return f"not_numeric:{name}"
     return None
 
@@ -349,7 +361,12 @@ class TrialRegistry:
             params = group["params"]
             n_runs = group["n_runs"]
             legacy = _is_legacy(params)
-            reason = _validate_config(params, bounds) if bounds is not None else None
+            legacy_names = LEGACY_PARAMETER_NAMES.get(strategy_name, frozenset())
+            reason = (
+                _validate_config(params, bounds, legacy_names)
+                if bounds is not None
+                else None
+            )
 
             if legacy:
                 run_name_list: list[str] = group["run_name_list"]
@@ -486,14 +503,24 @@ def _positions_for(
     raw_signal: pd.Series,
     threshold: float | None = None,
 ) -> pd.Series:
-    """Discretise a raw signal into a position series using the flat-zone width."""
-    _ = strategy_name
-    t = (
-        float(threshold)
-        if threshold is not None
-        else float(params.get("signal_threshold", 0.0))
+    """Discretise a raw signal with the entry rule of a configuration.
+
+    An explicit threshold wins: it is the replay of a run that was built at 0
+    whatever its parameters said. Otherwise a stored signal_threshold is
+    replayed as it was applied, and every other configuration by the resolver.
+    """
+    constructor = PositionSignalConstructor()
+    if threshold is not None:
+        return constructor.build(raw_signal, threshold=float(threshold))
+    rule = resolve_legacy_entry_rule(params)
+    if rule is None:
+        rule = resolve_entry_rule(strategy_name, params)
+    return constructor.build(
+        raw_signal,
+        entry=rule.entry_long,
+        exit=rule.exit,
+        entry_short=rule.entry_short,
     )
-    return PositionSignalConstructor().build(raw_signal, threshold=t)
 
 
 # ── Executed positions (does not call _positions_for) ────────────────────────

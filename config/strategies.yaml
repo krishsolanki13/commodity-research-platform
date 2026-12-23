@@ -1,12 +1,12 @@
 ema_crossover:
   fast_period: 50
   slow_period: 200
-  signal_threshold: 0.0
 
 momentum:
   lookback_period: 20
   z_score_window: 63
-  signal_threshold: 0.5
+  entry_threshold: 0.5
+  exit_threshold: 0.0
 
 donchian_breakout:
   channel_period: 20
@@ -15,6 +15,7 @@ rsi_reversion:
   period: 14
   oversold_threshold: 30
   overbought_threshold: 70
+  exit_level: 50
 
 carry:
   threshold: 0.0
@@ -23,6 +24,10 @@ carry:
 wti_brent_spread:
   lookback: 63
   threshold: 1.0
+  exit_threshold: 0.0
+  gate: expanding
+  gate_alpha: 0.05
+  gate_min_obs: 252
 
 cot_positioning:
   upper_pct: 80.0

@@ -26,6 +26,7 @@ from api.models import (
     TaskStatusResponse,
     series_to_columnar,
 )
+from api.parameter_validation import validate_strategy_params
 from src.core.provenance import as_json_fields
 
 router = APIRouter(prefix="/api/portfolio", tags=["portfolio"])
@@ -188,7 +189,6 @@ def _run_portfolio_task(
             strategy_name=request.strategy,
             parameters=request.params,
             sizer=sizer,
-            signal_threshold=request.signal_threshold,
             from_date=parsed_from,
             to_date=parsed_to,
         )
@@ -280,6 +280,8 @@ def launch_portfolio(
 ) -> TaskLaunchResponse:
     """Launch a portfolio backtest asynchronously."""
     import datetime as dt  # noqa: PLC0415
+
+    validate_strategy_params(request.strategy, request.params)
 
     ts = dt.datetime.now(dt.UTC).strftime("%Y%m%d_%H%M%S")
     polling_run_id = f"poll_{ts}_portfolio_{request.strategy}"

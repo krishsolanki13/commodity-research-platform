@@ -131,15 +131,16 @@ class VectorizedBacktester(BacktestEngine):
                 "commission_per_trade": self._config.costs["default_commission_usd"],
                 "slippage_ticks": self._config.costs["default_slippage_ticks"],
             },
-            sizing_model_params={
-                "method": self._config.sizing["method"],
-                "fixed_notional_usd": self._config.sizing["fixed_notional_usd"],
-            },
+            sizing_model_params=self._describe_sizer() or {},
             executed_at=datetime.datetime.now(tz=datetime.UTC),
             git_commit_hash=self._get_git_commit_hash(),
             git_sha=_prov["git_sha"],
             dirty_flag=_prov["dirty_flag"],
-            package_versions=_prov["package_versions"],
+            package_versions=provenance.get_all_package_versions(),
+            key_package_versions=_prov["package_versions"],
+            sizing=self._describe_sizer(),
+            first_bar_used=ohlcv.index.min().date().isoformat(),
+            last_bar_used=ohlcv.index.max().date().isoformat(),
         )
 
         self._logger.info(
@@ -250,6 +251,11 @@ class VectorizedBacktester(BacktestEngine):
             notional = trade.direction * trade.size_notional
             positions.iloc[entry_pos : end_pos + 1] = notional
         return positions
+
+    def _describe_sizer(self) -> dict[str, object] | None:
+        """Return the sizer's own parameters, or None if it cannot state them."""
+        describe = getattr(self._sizer, "describe", None)
+        return describe() if callable(describe) else None
 
     @staticmethod
     def _get_git_commit_hash() -> str:

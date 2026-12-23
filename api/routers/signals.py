@@ -91,14 +91,6 @@ def _load_strategy_catalog() -> list[StrategyMeta]:
                     description="Slow EMA period",
                     unit="bars",
                 ),
-                ParamSpec(
-                    name="signal_threshold",
-                    kind="float",
-                    default=0.0,
-                    min=0.0,
-                    max=1.0,
-                    description="Threshold for position entry",
-                ),
             ],
             default_params=raw.get("ema_crossover", {}),
         ),
@@ -129,12 +121,20 @@ def _load_strategy_catalog() -> list[StrategyMeta]:
                     unit="bars",
                 ),
                 ParamSpec(
-                    name="signal_threshold",
+                    name="entry_threshold",
                     kind="float",
                     default=0.5,
                     min=0.0,
                     max=3.0,
-                    description="Z-score threshold",
+                    description="Z-score beyond which a position opens",
+                ),
+                ParamSpec(
+                    name="exit_threshold",
+                    kind="float",
+                    default=0.0,
+                    min=0.0,
+                    max=3.0,
+                    description="Z-score at which an open position closes",
                 ),
             ],
             default_params=raw.get("momentum", {}),
@@ -171,6 +171,14 @@ def _load_strategy_catalog() -> list[StrategyMeta]:
                     min=55.0,
                     max=90.0,
                     description="Overbought level",
+                ),
+                ParamSpec(
+                    name="exit_level",
+                    kind="float",
+                    default=50.0,
+                    min=10.0,
+                    max=50.0,
+                    description="RSI level that closes a long; mirrored for a short",
                 ),
             ],
             default_params=raw.get("rsi_reversion", {}),
@@ -246,6 +254,39 @@ def _load_strategy_catalog() -> list[StrategyMeta]:
                     min=0.5,
                     max=3.0,
                     description="Entry threshold (|z| > threshold to enter position)",
+                ),
+                ParamSpec(
+                    name="exit_threshold",
+                    kind="float",
+                    default=0.0,
+                    min=0.0,
+                    max=3.0,
+                    description="|z| at which an open position closes",
+                ),
+                ParamSpec(
+                    name="gate",
+                    kind="str",
+                    default="expanding",
+                    description=(
+                        "ADF on the 1:1 spread (known cointegrating vector): "
+                        "expanding or none"
+                    ),
+                ),
+                ParamSpec(
+                    name="gate_alpha",
+                    kind="float",
+                    default=0.05,
+                    min=0.0,
+                    max=0.2,
+                    description="p-value below which the gate opens",
+                ),
+                ParamSpec(
+                    name="gate_min_obs",
+                    kind="int",
+                    default=252,
+                    min=60,
+                    description="Observations needed before the gate can open",
+                    unit="bars",
                 ),
             ],
             default_params=raw.get("wti_brent_spread", {}),
@@ -371,6 +412,9 @@ def _build_signal_pipeline(
             config=Config.load(),
             lookback=int(params.get("lookback", 63)),
             threshold=float(params.get("threshold", 1.0)),
+            gate=str(params.get("gate", "expanding")),
+            gate_alpha=float(params.get("gate_alpha", 0.05)),
+            gate_min_obs=int(params.get("gate_min_obs", 252)),
         )
 
     if strategy == "cot_positioning":
@@ -411,6 +455,7 @@ def _run_signal_pipeline(
     from src.data.loader import DataLoader  # noqa: PLC0415
     from src.research.feature_frame import FeatureFrame  # noqa: PLC0415
     from src.research.pipeline import FeaturePipeline  # noqa: PLC0415
+    from src.signal.entry_rules import resolve_entry_rule  # noqa: PLC0415
     from src.signal.position import PositionSignalConstructor  # noqa: PLC0415
 
     cfg = Config.load()
@@ -429,8 +474,16 @@ def _run_signal_pipeline(
 
     raw_signal = signal_gen.generate(feature_frame)
 
-    threshold = params.get("signal_threshold", 0.0)
-    pos_signal = PositionSignalConstructor().build(raw_signal, threshold=threshold)
+    try:
+        rule = resolve_entry_rule(strategy, params)
+        pos_signal = PositionSignalConstructor().build(
+            raw_signal,
+            entry=rule.entry_long,
+            exit=rule.exit,
+            entry_short=rule.entry_short,
+        )
+    except ValueError as exc:
+        raise ApiError(code="INVALID_PARAMETERS", message=str(exc), status=422) from exc
 
     return ohlcv, raw_signal, pos_signal
 
@@ -541,6 +594,7 @@ def _evaluate_signal_sync(request: SignalEvaluateRequest) -> SignalEvaluateRespo
         strategy=request.strategy,
         params=request.params,
         evaluation=eval_data,
+        adf_table=raw_signal.attrs.get("adf_table"),
     )
 
 
