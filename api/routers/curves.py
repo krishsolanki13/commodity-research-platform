@@ -9,6 +9,10 @@ Endpoints:
   GET /api/curves/available              → assets with contract Parquet data
   GET /api/curves/{asset}/snapshot       → latest forward curve + analytics
   GET /api/curves/{asset}/history        → monthly term-structure history
+  GET /api/curves/{asset}/valid-dates    -> dates with a valid carry chain
+
+A date without a valid chain is a 200 answer that says why, never a curve
+and never a 404.
 
 NaN fields: TermStructureSnapshot floats are math.nan when < 2 contracts
 available. @field_serializer on Pydantic models converts to JSON null.
@@ -30,11 +34,13 @@ from typing import TYPE_CHECKING
 import pandas as pd
 from fastapi import APIRouter, Depends, HTTPException, Query
 
+from api.curve_coverage import get_valid_chain_dates
 from api.dependencies import get_data_loader
 from api.models import (
     CurveAvailableResponse,
     CurveHistoryResponse,
     CurvePointResponse,
+    CurveValidDatesResponse,
     FuturesCurveResponse,
     TermStructureSnapshotSummary,
 )
@@ -73,13 +79,14 @@ async def get_curve_snapshot(
     observation_date: str | None = Query(
         default=None,
         description="ISO date for historical snapshot, e.g. 2025-01-01. "
-        "Defaults to today when absent.",
+        "Defaults to the last date with a valid chain when absent.",
     ),
     data_loader: DataLoader = Depends(get_data_loader),  # noqa: B008
 ) -> FuturesCurveResponse:
-    """Construct the forward curve for {asset} as of the latest available date.
+    """Construct the forward curve for {asset}.
 
-    observation_date: date.today(); builder finds nearest available data.
+    Without observation_date the last date with a valid chain is used. A date
+    without a valid chain gives chain_status no_valid_chain and no points.
     continuous_close: from DataLoader for basis (ADR-001 pseudo-basis).
     If continuous data is unavailable, basis fields are NaN → null.
     """
@@ -100,7 +107,10 @@ async def get_curve_snapshot(
             ),
         )
 
-    # Parse observation_date if provided; default to today (existing behavior)
+    valid_dates, _ = get_valid_chain_dates(asset)
+    first_valid = str(valid_dates[0]) if valid_dates else None
+    last_valid = str(valid_dates[-1]) if valid_dates else None
+
     if observation_date is not None:
         try:
             obs_date = date.fromisoformat(observation_date)
@@ -111,7 +121,7 @@ async def get_curve_snapshot(
                 f"Expected ISO date, e.g. 2025-01-01.",
             ) from exc
     else:
-        obs_date = date.today()
+        obs_date = valid_dates[-1] if valid_dates else date.today()
 
     try:
         curve = builder.build(
@@ -126,11 +136,31 @@ async def get_curve_snapshot(
             status_code=500, detail=f"Curve build failed: {exc}"
         ) from exc
 
+    if not curve.has_valid_chain:
+        return FuturesCurveResponse(
+            asset=asset,
+            observation_date=str(obs_date),
+            chain_status="no_valid_chain",
+            reason=curve.chain_state,
+            date=str(obs_date),
+            first_valid_date=first_valid,
+            last_valid_date=last_valid,
+            regime=None,
+            front_price=None,
+            back_price=None,
+            n_contracts=0,
+            annualized_slope_pct=None,
+            roll_yield_annualized=None,
+            basis=None,
+            basis_pct=None,
+            points=[],
+        )
+
     # Continuous close for basis — ADR-001 pseudo-basis
     continuous_close: float = float("nan")
     try:
-        ohlcv = data_loader.load(asset)
-        continuous_close = float(ohlcv["close"].dropna().iloc[-1])
+        closes = data_loader.load(asset)["close"].dropna()
+        continuous_close = float(closes[closes.index.date <= obs_date].iloc[-1])
     except Exception:
         pass  # basis fields will be NaN → serialized as null
 
@@ -155,6 +185,10 @@ async def get_curve_snapshot(
     return FuturesCurveResponse(
         asset=asset,
         observation_date=str(snapshot.observation_date),
+        chain_status="valid",
+        date=str(obs_date),
+        first_valid_date=first_valid,
+        last_valid_date=last_valid,
         regime=str(snapshot.regime),  # TermStructureRegime is str,Enum
         front_price=snapshot.front_price,
         back_price=snapshot.back_price,
@@ -235,6 +269,8 @@ async def get_curve_history(
             from_date=from_date,
             to_date=to_date,
             n_snapshots=0,
+            n_dates=0,
+            n_valid=0,
             snapshots=[],
         )
 
@@ -281,23 +317,72 @@ async def get_curve_history(
             detail=f"Series analysis failed: {exc}",
         ) from exc
 
-    summaries = [
-        TermStructureSnapshotSummary(
-            observation_date=str(snap.observation_date),
-            regime=str(snap.regime),
-            annualized_slope_pct=snap.annualized_slope_pct,
-            roll_yield_annualized=snap.roll_yield_annualized,
-            basis=snap.basis,
-            front_price=snap.front_price,
-            n_contracts=snap.n_contracts,
-        )
-        for snap in snapshots
-    ]
+    summaries = []
+    for curve, snap in zip(curves, snapshots, strict=True):
+        if curve.has_valid_chain:
+            summaries.append(
+                TermStructureSnapshotSummary(
+                    observation_date=str(snap.observation_date),
+                    valid=True,
+                    regime=str(snap.regime),
+                    annualized_slope_pct=snap.annualized_slope_pct,
+                    roll_yield_annualized=snap.roll_yield_annualized,
+                    basis=snap.basis,
+                    front_price=snap.front_price,
+                    n_contracts=snap.n_contracts,
+                )
+            )
+        else:
+            summaries.append(
+                TermStructureSnapshotSummary(
+                    observation_date=str(curve.observation_date),
+                    valid=False,
+                    reason=curve.chain_state,
+                    regime=None,
+                    annualized_slope_pct=None,
+                    roll_yield_annualized=None,
+                    basis=None,
+                    front_price=None,
+                    n_contracts=0,
+                )
+            )
+    valid_dates = [s.observation_date for s in summaries if s.valid]
 
     return CurveHistoryResponse(
         asset=asset,
         from_date=from_date,
         to_date=to_date,
         n_snapshots=len(summaries),
+        n_dates=len(summaries),
+        n_valid=len(valid_dates),
+        first_valid_date=valid_dates[0] if valid_dates else None,
+        last_valid_date=valid_dates[-1] if valid_dates else None,
         snapshots=summaries,
+    )
+
+
+@router.get("/{asset}/valid-dates", response_model=CurveValidDatesResponse)
+def get_curve_valid_dates(asset: str) -> CurveValidDatesResponse:
+    """Return every trading day on which {asset} has a valid carry chain."""
+    from src.commodity.curve import FuturesCurveBuilder  # noqa: PLC0415
+    from src.core.config import Config  # noqa: PLC0415
+
+    available = FuturesCurveBuilder(Config.load()).available_assets()
+    if asset not in available:
+        raise HTTPException(
+            status_code=404,
+            detail=(
+                f"Asset '{asset}' has no processed contract data. "
+                f"Available: {available}"
+            ),
+        )
+
+    valid, n_dates = get_valid_chain_dates(asset)
+    return CurveValidDatesResponse(
+        asset=asset,
+        n_dates=n_dates,
+        n_valid=len(valid),
+        first_valid_date=str(valid[0]) if valid else None,
+        last_valid_date=str(valid[-1]) if valid else None,
+        dates=[str(day) for day in valid],
     )

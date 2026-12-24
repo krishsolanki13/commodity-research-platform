@@ -536,6 +536,7 @@ def generate_signal(request: SignalGenerateRequest) -> SignalGenerateResponse:
         position_signal=series_to_columnar(
             pos_signal.loc[valid.index], col_name="position"
         ),
+        carry_chain=raw_signal.attrs.get("carry_chain"),
     )
 
 
@@ -595,6 +596,7 @@ def _evaluate_signal_sync(request: SignalEvaluateRequest) -> SignalEvaluateRespo
         params=request.params,
         evaluation=eval_data,
         adf_table=raw_signal.attrs.get("adf_table"),
+        carry_chain=raw_signal.attrs.get("carry_chain"),
     )
 
 

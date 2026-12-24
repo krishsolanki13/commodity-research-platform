@@ -168,6 +168,14 @@ class SignalGenerateRequest(BaseModel):
     to_date: str | None = None
 
 
+class CarryChain(BaseModel):
+    """How many of the dates of a carry result had a valid chain."""
+
+    n_valid_dates: int
+    n_dates: int
+    first_valid_date: str | None = None
+
+
 class SignalGenerateResponse(BaseModel):
     asset: str
     strategy: str
@@ -177,6 +185,7 @@ class SignalGenerateResponse(BaseModel):
     position_signal: (
         ColumnarSeries  # columns: {"position": [...]}  values in {-1, 0, 1}
     )
+    carry_chain: CarryChain | None = None  # carry only
 
 
 class DecayEntry(BaseModel):
@@ -232,6 +241,7 @@ class SignalEvaluateResponse(BaseModel):
     params: dict[str, Any]
     evaluation: SignalEvaluationData
     adf_table: list[AdfRow] | None = None  # WTI-Brent spread only
+    carry_chain: CarryChain | None = None  # carry only
 
 
 SIGNAL_THRESHOLD_MESSAGE = (
@@ -634,6 +644,17 @@ def _nan_to_none(v: float | None) -> float | None:
     return v
 
 
+# The closed list of src.core.types.CHAIN_REASONS, as an OpenAPI enum.
+ChainReason = Literal[
+    "front_not_in_store",
+    "second_not_in_store",
+    "front_too_far",
+    "front_stale",
+    "second_stale",
+    "non_positive_price",
+]
+
+
 class CurvePointResponse(BaseModel):
     ticker: str
     close: float
@@ -644,7 +665,12 @@ class CurvePointResponse(BaseModel):
 class FuturesCurveResponse(BaseModel):
     asset: str
     observation_date: str
-    regime: str
+    chain_status: Literal["valid", "no_valid_chain"]
+    reason: ChainReason | None = None  # set when chain_status is no_valid_chain
+    date: str  # the date asked for, or the last valid date when none was given
+    first_valid_date: str | None = None
+    last_valid_date: str | None = None
+    regime: str | None
     front_price: float | None
     back_price: float | None
     n_contracts: int
@@ -672,7 +698,9 @@ class CurveAvailableResponse(BaseModel):
 
 class TermStructureSnapshotSummary(BaseModel):
     observation_date: str
-    regime: str
+    valid: bool
+    reason: ChainReason | None = None
+    regime: str | None
     annualized_slope_pct: float | None
     roll_yield_annualized: float | None
     basis: float | None
@@ -691,7 +719,20 @@ class CurveHistoryResponse(BaseModel):
     from_date: str
     to_date: str
     n_snapshots: int
+    n_dates: int
+    n_valid: int
+    first_valid_date: str | None = None
+    last_valid_date: str | None = None
     snapshots: list[TermStructureSnapshotSummary]
+
+
+class CurveValidDatesResponse(BaseModel):
+    asset: str
+    n_dates: int  # trading days looked at
+    n_valid: int
+    first_valid_date: str | None = None
+    last_valid_date: str | None = None
+    dates: list[str]  # sorted ISO dates with a valid chain
 
 
 class ValidationLaunchRequest(BaseModel):

@@ -64,10 +64,12 @@ def _get_builder() -> FuturesCurveBuilder:
 
 
 @st.cache_data(ttl=3600)
-def _load_continuous_close(asset: str) -> float | None:
-    """Load the latest continuous close price for basis computation."""
+def _load_continuous_close(asset: str, on: date | None = None) -> float | None:
+    """Load the continuous close on or before a date, for basis computation."""
     try:
         df = DataLoader(_get_config()).load(asset)
+        if on is not None:
+            df = df[df.index.date <= on]
         return float(df["close"].iloc[-1])
     except Exception:  # noqa: BLE001
         return None
@@ -75,7 +77,17 @@ def _load_continuous_close(asset: str) -> float | None:
 
 @st.cache_data(ttl=300)
 def _build_curve(asset: str, n_contracts: int) -> object:
-    """Build current forward curve. Cached for 5 minutes."""
+    """Curve of the last trading day with a valid chain. Cached for 5 minutes."""
+    try:
+        days = DataLoader(_get_config()).load(asset).index
+    except Exception:
+        days = pd.bdate_range(end=pd.Timestamp(date.today()), periods=750)
+    curves = _get_builder().build_historical_curves(
+        asset, dates=[d.date() for d in days], n_contracts=n_contracts
+    )
+    valid = [c for c in curves if c.has_valid_chain]
+    if valid:
+        return valid[-1]
     try:
         return _get_builder().build(asset, n_contracts=n_contracts)
     except ValueError:
@@ -89,28 +101,29 @@ def _build_historical_snapshots(
     n_contracts: int,
     sample_every: int = 5,
 ) -> list:
-    """Build historical term structure snapshots. Cached for 5 minutes."""
-    try:
-        end_date = date.today()
-        all_dates = pd.bdate_range(
-            end=pd.Timestamp(end_date),
-            periods=lookback_days,
-            freq="B",
-        )
-        sampled_dates = [d.date() for d in all_dates[::sample_every]]
-        continuous_close = _load_continuous_close(asset)
+    """Term structure snapshots of the sampled dates with a valid chain."""
+    end_date = date.today()
+    all_dates = pd.bdate_range(
+        end=pd.Timestamp(end_date),
+        periods=lookback_days,
+        freq="B",
+    )
+    sampled_dates = [d.date() for d in all_dates[::sample_every]]
+    continuous_close = _load_continuous_close(asset)
 
-        curves = _get_builder().build_historical_curves(
+    curves = [
+        curve
+        for curve in _get_builder().build_historical_curves(
             asset, dates=sampled_dates, n_contracts=n_contracts
         )
-        analyzer = TermStructureAnalyzer()
-        cc = continuous_close if continuous_close is not None else float("nan")
-        return analyzer.analyze_series(
-            curves,
-            continuous_closes=[cc] * len(curves),
-        )
-    except Exception:  # noqa: BLE001
-        return []
+        if curve.has_valid_chain
+    ]
+    analyzer = TermStructureAnalyzer()
+    cc = continuous_close if continuous_close is not None else float("nan")
+    return analyzer.analyze_series(
+        curves,
+        continuous_closes=[cc] * len(curves),
+    )
 
 
 # ── Page header ───────────────────────────────────────────────────────────────
@@ -169,7 +182,6 @@ with st.sidebar:
 # ── Load data ─────────────────────────────────────────────────────────────────
 
 curve = _build_curve(asset, n_contracts)
-continuous_close = _load_continuous_close(asset)
 
 if curve is None:
     st.error(
@@ -177,6 +189,16 @@ if curve is None:
         f"Run: `python scripts/acquire_contract_data.py --assets {asset}`"
     )
     st.stop()
+
+if not curve.has_valid_chain:
+    st.warning(
+        f"No valid carry chain for {ASSET_DISPLAY.get(asset, asset)} on "
+        f"{curve.observation_date} ({curve.chain_state})."
+    )
+    st.stop()
+
+st.caption(f"Curve as of {curve.observation_date}, the last date with a valid chain.")
+continuous_close = _load_continuous_close(asset, curve.observation_date)
 
 # Compute current analytics
 analyzer = TermStructureAnalyzer()
