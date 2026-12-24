@@ -198,6 +198,8 @@ class BacktestMetadata:
     evaluation_error: str | None = None
     data_available: bool | None = None
     degradation_reason: str | None = None
+    carry_chain: dict[str, Any] | None = None
+    """n_valid_dates, n_dates and first_valid_date of a carry run, else None."""
     ohlcv_sha256: str | None = None
     ohlcv_hash_method: str | None = None
     input_hashes: dict[str, str] = field(default_factory=dict)
@@ -346,6 +348,19 @@ class CurvePoint:
     Negative values indicate an expired contract still in the dataset."""
 
 
+CHAIN_VALID = "valid"
+
+# Why a date has no valid carry chain, in the order the conditions are tested.
+CHAIN_REASONS = (
+    "front_not_in_store",
+    "second_not_in_store",
+    "front_too_far",
+    "front_stale",
+    "second_stale",
+    "non_positive_price",
+)
+
+
 @dataclass
 class FuturesCurve:
     """A term structure snapshot — the full forward price curve at one date.
@@ -357,6 +372,13 @@ class FuturesCurve:
     asset: str
     observation_date: date
     points: list[CurvePoint]
+    chain_state: str = CHAIN_VALID
+    """CHAIN_VALID, or one of CHAIN_REASONS. A curve without a valid chain has
+    no points."""
+
+    @property
+    def has_valid_chain(self) -> bool:
+        return self.chain_state == CHAIN_VALID
 
     @property
     def n_points(self) -> int:
@@ -1036,8 +1058,9 @@ class RegimeAttributionReport:
 
     regime_metrics: dict keyed by TermStructureRegime str() value
                     ('contango', 'backwardation', 'flat').
-    regime_coverage: fraction of days per regime (values sum to ~1.0).
-    dominant_regime: regime key with highest coverage.
+    regime_coverage: fraction of days per regime, and under 'insufficient' the
+                    days without a valid chain (values sum to ~1.0).
+    dominant_regime: coverage key with the highest fraction.
     """
 
     run_id: str

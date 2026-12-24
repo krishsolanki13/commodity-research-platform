@@ -13,6 +13,7 @@ import datetime
 from unittest.mock import MagicMock, patch
 
 import pandas as pd
+import pytest
 
 from src.signal.carry import CarrySignal
 
@@ -66,7 +67,7 @@ def test_carry_signal_name() -> None:
 
 
 def test_carry_signal_returns_flat_when_no_contract_data() -> None:
-    """Flat signal when asset has no contract data."""
+    """No contract data: no signal on any date, never a flat zero."""
     sig = CarrySignal(config=MagicMock(), threshold=0.0)
     mock_frame = _make_feature_frame("__fake__")
 
@@ -76,12 +77,14 @@ def test_carry_signal_returns_flat_when_no_contract_data() -> None:
     ):
         result = sig.generate(mock_frame)
 
-    assert (result == 0.0).all()
+    assert result.isna().all()
     assert result.name == "carry"
+    assert sig.run_facts["data_available"] is False
+    assert sig.run_facts["degradation_reason"] == "carry_no_valid_chain"
 
 
 def test_carry_signal_returns_flat_when_curve_build_fails() -> None:
-    """Flat signal when build_historical_curves raises."""
+    """A failing curve build fails the call; it is not turned into a flat signal."""
     sig = CarrySignal(config=MagicMock(), threshold=0.0)
     mock_frame = _make_feature_frame("gold")
 
@@ -94,11 +97,9 @@ def test_carry_signal_returns_flat_when_curve_build_fails() -> None:
             "src.commodity.curve.FuturesCurveBuilder.build_historical_curves",
             side_effect=RuntimeError("network error"),
         ),
+        pytest.raises(RuntimeError, match="network error"),
     ):
-        result = sig.generate(mock_frame)
-
-    assert (result == 0.0).all()
-    assert result.name == "carry"
+        sig.generate(mock_frame)
 
 
 def test_carry_signal_values_valid_with_synthetic_backwardation() -> None:

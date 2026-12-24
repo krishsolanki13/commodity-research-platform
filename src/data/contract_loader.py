@@ -26,6 +26,7 @@ import pandas as pd
 from src.core.config import Config
 from src.core.types import ContractMetadata
 from src.data.contract_store import ContractParquetStore
+from src.data.expiry_calendar import LISTED_MONTHS, last_trade_date, live_contracts
 from src.data.normalizer import OHLCVNormalizer
 from src.data.sources.futures_contract import (
     FuturesContractSource,
@@ -105,8 +106,9 @@ class ContractDataLoader:
     ) -> list[tuple[ContractMetadata, pd.DataFrame]]:
         """Load the forward curve for an asset as a list of contracts.
 
-        The forward curve is the sequence of consecutive delivery months
-        starting from the nearest available contract on or after reference_date.
+        The curve is the first n_contracts listed delivery months still trading
+        on reference_date, chosen by the expiry calendar. A month that is not in
+        the store is left out; a later contract never takes its place.
         Used by Module 9 (FuturesCurveLayer) to construct the term structure.
 
         Args:
@@ -114,12 +116,13 @@ class ContractDataLoader:
             n_contracts: Number of curve points (contracts) to return. Default 6.
                 A value of 6 gives approximately 6 months of forward curve.
             force_reload: If True, re-runs pipeline for each contract.
-            reference_date: Anchor date for nearest contract. Defaults to today.
+            reference_date: Date the contracts must still trade on. Defaults
+                to today.
 
         Returns:
             List of (ContractMetadata, NormalizedOHLCV) pairs, sorted by
-            delivery date (nearest first). Length may be less than n_contracts
-            if fewer contracts are available.
+            delivery date (nearest first). Shorter than n_contracts, down to
+            empty, where a live month is not in the store.
 
         Raises:
             ValueError: If no contracts are available for this asset.
@@ -134,27 +137,12 @@ class ContractDataLoader:
                 f"Run: python scripts/acquire_contract_data.py --assets {asset}"
             )
 
-        # Filter to contracts whose delivery month is on or after reference_date
-        future_meta = [
-            m
-            for m in all_meta
-            if date(m.contract_year, m.contract_month, 1)
-            >= reference_date.replace(day=1)
-        ]
-        selected = future_meta[:n_contracts]
-
-        if not selected:
-            self._logger.warning(
-                "ContractDataLoader: no future contracts found for %s after %s. "
-                "Using most recent %d available contracts.",
-                asset,
-                reference_date,
-                n_contracts,
-            )
-            selected = all_meta[-n_contracts:]
-
+        by_month = {(m.contract_year, m.contract_month): m for m in all_meta}
         curve: list[tuple[ContractMetadata, pd.DataFrame]] = []
-        for meta in selected:
+        for month in live_contracts(asset, reference_date, n_contracts):
+            meta = by_month.get(month)
+            if meta is None:
+                continue
             try:
                 df = self.load_contract(asset, meta.ticker, force_reload=force_reload)
                 curve.append((meta, df))
@@ -178,6 +166,8 @@ class ContractDataLoader:
 
         Returns contracts for which a Parquet file exists (processed) OR
         a CSV file exists (raw, not yet processed). Sorted by delivery date.
+        expiry_date is the last trade date given by the expiry calendar. A file
+        whose ticker cannot be read is named in a warning.
 
         Args:
             asset: Platform asset identifier.
@@ -200,9 +190,26 @@ class ContractDataLoader:
                 meta = parse_contract_ticker(ticker, asset, contract_root)
                 unprocessed_meta.append(meta)
             except ValueError:
-                self._logger.debug("Skipping unparseable ticker: %s", ticker)
+                self._logger.warning(
+                    "ContractDataLoader: unreadable contract ticker %s/%s",
+                    asset,
+                    ticker,
+                )
 
-        all_meta = stored_meta + unprocessed_meta
+        all_meta: list[ContractMetadata] = []
+        for meta in stored_meta + unprocessed_meta:
+            if meta.contract_month not in range(1, 13):
+                self._logger.warning(
+                    "ContractDataLoader: unreadable contract ticker %s/%s",
+                    asset,
+                    meta.ticker,
+                )
+                continue
+            if asset in LISTED_MONTHS:
+                meta.expiry_date = last_trade_date(
+                    asset, meta.contract_year, meta.contract_month
+                )
+            all_meta.append(meta)
         return sorted(all_meta, key=lambda m: (m.contract_year, m.contract_month))
 
     def _run_pipeline(self, asset: str, ticker: str) -> pd.DataFrame:

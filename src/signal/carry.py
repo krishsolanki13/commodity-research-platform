@@ -6,7 +6,8 @@ roll yield). This implements the time-series carry strategy:
 
   signal[t] = +1  if roll_yield[t] > threshold   (backwardation)
   signal[t] = -1  if roll_yield[t] < -threshold  (contango)
-  signal[t] =  0  if |roll_yield[t]| <= threshold or NaN
+  signal[t] =  0  if |roll_yield[t]| <= threshold
+  signal[t] = NaN  if date t has no valid carry chain
 
 Roll yield is computed from individual contract data via FuturesCurveBuilder
 and TermStructureAnalyzer — the same infrastructure used by the commodity
@@ -27,7 +28,7 @@ References:
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pandas as pd
 
@@ -65,6 +66,7 @@ class CarrySignal(SignalGenerator):
         self._config = config
         self._threshold = threshold
         self._n_contracts = n_contracts
+        self.run_facts: dict[str, Any] | None = None
 
     @property
     def name(self) -> str:
@@ -84,10 +86,11 @@ class CarrySignal(SignalGenerator):
                 No indicator columns are read from feature_frame.
 
         Returns:
-            pd.Series (RawSignal) with values in {+1.0, 0.0, -1.0}, indexed
-            by feature_frame.data.index. series.name == "carry".
-            0.0 for bars with unavailable contract data or roll yield within
-            threshold.
+            pd.Series (RawSignal) with values in {+1.0, 0.0, -1.0, NaN}, indexed
+            by feature_frame.data.index. series.name == "carry". NaN where the
+            date has no valid chain; 0.0 where the roll yield is within the
+            threshold. attrs["carry_chain"] and run_facts give n_valid_dates,
+            n_dates and first_valid_date.
         """
         from src.commodity.curve import FuturesCurveBuilder  # noqa: PLC0415
         from src.commodity.term_structure import TermStructureAnalyzer  # noqa: PLC0415
@@ -106,75 +109,65 @@ class CarrySignal(SignalGenerator):
         )
 
         builder = FuturesCurveBuilder(self._config)
-
+        curves = []
         available = builder.available_assets()
-        if asset not in available:
-            logger.warning(
-                "CarrySignal: no contract data for '%s' — returning flat signal. "
-                "Available assets with contract data: %s",
-                asset,
-                available,
-            )
-            flat = pd.Series(0.0, index=dates_index)
-            flat.name = self.name
-            return flat
-
-        try:
+        if asset in available:
             curves = builder.build_historical_curves(
                 asset=asset,
                 dates=dates,
                 n_contracts=self._n_contracts,
             )
-        except Exception as exc:  # noqa: BLE001
+        else:
             logger.warning(
-                "CarrySignal: curve build failed for '%s' (%s) — flat signal.",
+                "CarrySignal: no contract data for '%s': no carry value on any "
+                "date. Assets with contract data: %s",
                 asset,
-                exc,
+                available,
             )
-            flat = pd.Series(0.0, index=dates_index)
-            flat.name = self.name
-            return flat
 
+        valid = [curve for curve in curves if curve.has_valid_chain]
         # continuous_close=None: carry signal does not need basis (ADR-001)
-        analyzer = TermStructureAnalyzer()
-        snapshots = analyzer.analyze_series(
-            curves=curves,
+        snapshots = TermStructureAnalyzer().analyze_series(
+            curves=valid,
             continuous_closes=None,
         )
-
-        # Map observation_date → roll_yield_annualized
-        roll_yield_map: dict = {
+        roll_yield_map = {
             snap.observation_date: snap.roll_yield_annualized for snap in snapshots
         }
+        roll_yield = pd.Series(
+            [roll_yield_map.get(d, float("nan")) for d in dates],
+            index=dates_index,
+            dtype=float,
+        )
 
-        # Build roll yield series aligned to trading days
-        roll_yield_values = [roll_yield_map.get(d, float("nan")) for d in dates]
-        roll_yield = pd.Series(roll_yield_values, index=dates_index)
-
-        n_nan = roll_yield.isna().sum()
-        if n_nan > 0:
-            logger.info(
-                "CarrySignal: %d / %d bars have no roll yield "
-                "(insufficient contract data — mapped to 0).",
-                n_nan,
-                len(dates),
-            )
-
-        # Generate signal: +1 (backwardation), -1 (contango), 0 (threshold/NaN)
         signal = pd.Series(0.0, index=dates_index)
         signal[roll_yield > self._threshold] = 1.0
         signal[roll_yield < -self._threshold] = -1.0
+        signal[roll_yield.isna()] = float("nan")
         signal.name = self.name
 
-        n_long = int((signal > 0).sum())
-        n_short = int((signal < 0).sum())
-        n_flat = int((signal == 0).sum())
+        valid_dates = sorted(curve.observation_date for curve in valid)
+        chain = {
+            "n_valid_dates": len(valid_dates),
+            "n_dates": len(dates),
+            "first_valid_date": valid_dates[0].isoformat() if valid_dates else None,
+        }
+        self.run_facts = {
+            "data_available": bool(valid_dates),
+            "degradation_reason": None if valid_dates else "carry_no_valid_chain",
+            "carry_chain": chain,
+            "inputs": {},
+        }
+        signal.attrs["carry_chain"] = chain
+
         logger.info(
-            "CarrySignal: %s — long=%d bars, short=%d bars, flat=%d bars",
+            "CarrySignal: %s: valid chain on %d of %d bars; long=%d, short=%d, flat=%d",
             asset,
-            n_long,
-            n_short,
-            n_flat,
+            len(valid_dates),
+            len(dates),
+            int((signal > 0).sum()),
+            int((signal < 0).sum()),
+            int((signal == 0).sum()),
         )
 
         return signal

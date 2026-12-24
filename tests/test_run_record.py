@@ -194,8 +194,11 @@ def test_carry_leaves_data_available_unknown(env: Config) -> None:
 
     metadata = _portfolio(env, "gold", "carry", {})
 
-    assert metadata.data_available is None
-    assert metadata.degradation_reason is None
+    assert metadata.data_available is False
+    assert metadata.degradation_reason == "carry_no_valid_chain"
+    assert metadata.carry_chain["n_valid_dates"] == 0
+    assert metadata.carry_chain["n_dates"] > 0
+    assert metadata.carry_chain["first_valid_date"] is None
     assert metadata.input_hashes == {"contract_store": hashlib.sha256(b"").hexdigest()}
     assert metadata.input_hash_methods == {"contract_store": CONTRACT_STORE_METHOD}
 

@@ -15,14 +15,137 @@ See Architecture Section 5 (Layer 5 Responsibilities).
 from __future__ import annotations
 
 import logging
+from bisect import bisect_right
 from datetime import date
 from pathlib import Path
 
 import pandas as pd
 
 from src.core.config import Config
-from src.core.types import ContractMetadata, CurvePoint, FuturesCurve
+from src.core.types import (
+    CHAIN_VALID,
+    ContractMetadata,
+    CurvePoint,
+    FuturesCurve,
+)
 from src.data.contract_loader import ContractDataLoader
+from src.data.expiry_calendar import live_contracts
+
+# D-2: a price is current if its bar is at most this many calendar days old,
+# and the front contract delivers at most this many months ahead.
+MAX_BAR_AGE_DAYS = 5
+MAX_FRONT_MONTHS = 3
+
+Month = tuple[int, int]
+
+
+class _Contracts:
+    """The stored contracts of one asset, each read at most once."""
+
+    def __init__(
+        self,
+        loader: ContractDataLoader,
+        asset: str,
+        force_reload: bool = False,
+    ) -> None:
+        self._loader = loader
+        self._asset = asset
+        self._force_reload = force_reload
+        self.stored: dict[Month, ContractMetadata] = {
+            (m.contract_year, m.contract_month): m for m in loader.list_contracts(asset)
+        }
+        self._bars: dict[Month, tuple[list[date], pd.DataFrame] | None] = {}
+
+    def _read(self, month: Month) -> tuple[list[date], pd.DataFrame] | None:
+        if month not in self._bars:
+            meta = self.stored.get(month)
+            bars = None
+            if meta is not None:
+                try:
+                    df = self._loader.load_contract(
+                        self._asset, meta.ticker, force_reload=self._force_reload
+                    ).sort_index()
+                    bars = ([stamp.date() for stamp in df.index], df)
+                except FileNotFoundError:
+                    logging.getLogger(__name__).warning(
+                        "FuturesCurveBuilder: %s/%s has metadata but no data",
+                        self._asset,
+                        meta.ticker,
+                    )
+            self._bars[month] = bars
+        return self._bars[month]
+
+    def point(self, month: Month, day: date) -> CurvePoint | None:
+        """The last bar of one delivery month on or before the day, if any."""
+        bars = self._read(month)
+        if bars is None:
+            return None
+        dates, df = bars
+        position = bisect_right(dates, day) - 1
+        if position < 0:
+            return None
+        row = df.iloc[position]
+        volume = (
+            float(row["volume"])
+            if "volume" in row.index and pd.notna(row["volume"])
+            else float("nan")
+        )
+        # days_to_delivery: approximate using delivery month start date
+        delivery_start = date(month[0], month[1], 1)
+        return CurvePoint(
+            metadata=self.stored[month],
+            close=float(row["close"]),
+            volume=volume,
+            observation_date=day,
+            data_date=dates[position],
+            days_to_delivery=(delivery_start - day).days,
+        )
+
+
+def _is_current(point: CurvePoint | None, day: date) -> bool:
+    return point is not None and (day - point.data_date).days <= MAX_BAR_AGE_DAYS
+
+
+def _curve_at(
+    contracts: _Contracts, asset: str, day: date, n_contracts: int
+) -> FuturesCurve:
+    """The curve of one date, or an empty curve that says why there is none.
+
+    Front and second are the first two listed months still trading on the day.
+    Both are chosen by the calendar; the store never decides which they are.
+    """
+    live = live_contracts(asset, day, max(n_contracts, 2))
+
+    def empty(reason: str) -> FuturesCurve:
+        return FuturesCurve(
+            asset=asset, observation_date=day, points=[], chain_state=reason
+        )
+
+    front_month, second_month = live[0], live[1]
+    if front_month not in contracts.stored:
+        return empty("front_not_in_store")
+    if second_month not in contracts.stored:
+        return empty("second_not_in_store")
+    ahead = (front_month[0] * 12 + front_month[1]) - (day.year * 12 + day.month)
+    if ahead > MAX_FRONT_MONTHS:
+        return empty("front_too_far")
+    front = contracts.point(front_month, day)
+    if front is None or not _is_current(front, day):
+        return empty("front_stale")
+    second = contracts.point(second_month, day)
+    if second is None or not _is_current(second, day):
+        return empty("second_stale")
+    if not (front.close > 0 and second.close > 0):
+        return empty("non_positive_price")
+
+    points: list[CurvePoint] = []
+    for month in live[:n_contracts]:
+        point = contracts.point(month, day)
+        if point is not None and _is_current(point, day) and point.close > 0:
+            points.append(point)
+    return FuturesCurve(
+        asset=asset, observation_date=day, points=points, chain_state=CHAIN_VALID
+    )
 
 
 class FuturesCurveBuilder:
@@ -64,22 +187,23 @@ class FuturesCurveBuilder:
     ) -> FuturesCurve:
         """Build a futures term structure snapshot.
 
-        For each contract in the forward curve on or after the observation_date,
-        finds the last available closing price on or before the observation_date.
-        Contracts with no data on or before the observation_date are excluded.
+        The curve has a valid chain when the front and second contracts chosen
+        by the expiry calendar are stored, the front delivers within three
+        months, both have a bar at most five days old and both prices are
+        positive. Point k is the k-th live listed month; a month that is not
+        stored or not current is left out and nothing takes its place.
 
         Args:
             asset: Platform asset identifier (e.g. 'gold').
             observation_date: Anchor date for the curve snapshot. Defaults to today.
                 Pass a historical date to reconstruct the past term structure.
-            n_contracts: Number of curve points to include. Actual points may
-                be fewer if yfinance coverage is thin.
+            n_contracts: Number of live months to include.
             force_reload: If True, re-runs the contract pipeline even when
                 Parquet files exist.
 
         Returns:
             FuturesCurve with points sorted by delivery date (nearest first).
-            May have fewer than n_contracts points if coverage is thin.
+            Without a valid chain the points are empty and chain_state says why.
 
         Raises:
             ValueError: If no contracts are available for this asset.
@@ -88,41 +212,23 @@ class FuturesCurveBuilder:
         if observation_date is None:
             observation_date = date.today()
 
-        try:
-            contract_list = self._loader.load_curve(
-                asset=asset,
-                n_contracts=n_contracts,
-                force_reload=force_reload,
-                reference_date=observation_date,
-            )
-        except ValueError:
+        contracts = _Contracts(self._loader, asset, force_reload)
+        if not contracts.stored:
             raise ValueError(
                 f"No contract data available for '{asset}'. "
                 f"Run: python scripts/acquire_contract_data.py --assets {asset}"
-            ) from None
-
-        points: list[CurvePoint] = []
-        for meta, df in contract_list:
-            point = self._build_curve_point(meta, df, observation_date)
-            if point is not None:
-                points.append(point)
-
-        # Ensure sorted by delivery date (nearest first)
-        points.sort(key=lambda p: (p.metadata.contract_year, p.metadata.contract_month))
+            )
+        curve = _curve_at(contracts, asset, observation_date, n_contracts)
 
         self._logger.info(
-            "FuturesCurveBuilder: %s curve at %s — %d/%d points",
+            "FuturesCurveBuilder: %s curve at %s: %s, %d/%d points",
             asset,
             observation_date,
-            len(points),
+            curve.chain_state,
+            curve.n_points,
             n_contracts,
         )
-
-        return FuturesCurve(
-            asset=asset,
-            observation_date=observation_date,
-            points=points,
-        )
+        return curve
 
     def build_historical_curves(
         self,
@@ -132,41 +238,25 @@ class FuturesCurveBuilder:
     ) -> list[FuturesCurve]:
         """Build term structure snapshots for a list of observation dates.
 
-        Used for historical contango/backwardation analysis. Each date
-        produces an independent FuturesCurve snapshot.
+        Each date produces an independent FuturesCurve; each stored contract is
+        read at most once per call.
 
         Args:
             asset: Platform asset identifier.
             dates: List of observation dates. May be historical.
                 Dates are processed in chronological order.
-            n_contracts: Number of curve points per snapshot.
+            n_contracts: Number of live months per snapshot.
 
         Returns:
             List of FuturesCurve objects, one per date, sorted by
-            observation_date ascending. Dates with no contract data
-            produce FuturesCurve with empty points list (not omitted).
+            observation_date ascending. A date without a valid chain gives a
+            curve with empty points and its chain_state (not omitted).
         """
-        curves: list[FuturesCurve] = []
-        for obs_date in sorted(dates):
-            try:
-                curve = self.build(
-                    asset, observation_date=obs_date, n_contracts=n_contracts
-                )
-                curves.append(curve)
-            except ValueError:
-                curves.append(
-                    FuturesCurve(
-                        asset=asset,
-                        observation_date=obs_date,
-                        points=[],
-                    )
-                )
-                self._logger.debug(
-                    "FuturesCurveBuilder: no contracts for %s at %s — empty curve",
-                    asset,
-                    obs_date,
-                )
-        return curves
+        contracts = _Contracts(self._loader, asset)
+        return [
+            _curve_at(contracts, asset, obs_date, n_contracts)
+            for obs_date in sorted(dates)
+        ]
 
     def available_assets(self) -> list[str]:
         """Return assets that have at least one contract Parquet file.
@@ -204,56 +294,3 @@ class FuturesCurveBuilder:
             Empty list if no contracts are available for this asset.
         """
         return self._loader.list_contracts(asset)
-
-    def _build_curve_point(
-        self,
-        meta: ContractMetadata,
-        df: pd.DataFrame,
-        observation_date: date,
-    ) -> CurvePoint | None:
-        """Build a single CurvePoint from contract OHLCV data.
-
-        Finds the last available closing price on or before observation_date.
-        Returns None if no data exists at or before observation_date.
-
-        Args:
-            meta: ContractMetadata for this delivery contract.
-            df: NormalizedOHLCV DataFrame for this contract (UTC DatetimeIndex).
-            observation_date: Anchor date for price lookup.
-
-        Returns:
-            CurvePoint at the observation_date, or None if no data available.
-        """
-        # Filter to rows on or before observation_date
-        available = df[df.index.date <= observation_date]
-
-        if available.empty:
-            self._logger.debug(
-                "FuturesCurveBuilder: no data for %s on or before %s — excluded",
-                meta.ticker,
-                observation_date,
-            )
-            return None
-
-        last_row = available.iloc[-1]
-        data_date = available.index[-1].date()
-        close_val = float(last_row["close"])
-        volume_val = (
-            float(last_row["volume"])
-            if "volume" in last_row.index and pd.notna(last_row["volume"])
-            else float("nan")
-        )
-
-        # days_to_delivery: approximate using delivery month start date
-        # Module 10 may refine using a roll calendar if expiry_date is populated
-        delivery_start = date(meta.contract_year, meta.contract_month, 1)
-        days_to_delivery = (delivery_start - observation_date).days
-
-        return CurvePoint(
-            metadata=meta,
-            close=close_val,
-            volume=volume_val,
-            observation_date=observation_date,
-            data_date=data_date,
-            days_to_delivery=days_to_delivery,
-        )

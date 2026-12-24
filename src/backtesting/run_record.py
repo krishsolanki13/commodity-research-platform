@@ -9,7 +9,8 @@ attribute named run_facts, set by generate():
     {"data_available": bool | None,
      "degradation_reason": str | None,
      "inputs": {input name: the frame it read, or None if it did not load},
-     "gate_status": month, tau, p, open (only a signal with a gate)}
+     "gate_status": month, tau, p, open (only a signal with a gate),
+     "carry_chain": n_valid_dates, n_dates, first_valid_date (only carry)}
 
 An input name that starts with "price_" is a price series.
 """
@@ -113,6 +114,7 @@ def build_run_record(
     """
     available: bool | None = True
     reason: str | None = None
+    carry_chain: dict[str, Any] | None = None
     hashes: dict[str, str] = {}
     methods: dict[str, str] = {}
 
@@ -120,6 +122,7 @@ def build_run_record(
     if isinstance(facts, Mapping):
         available = facts.get("data_available", True)
         reason = facts.get("degradation_reason")
+        carry_chain = facts.get("carry_chain")
         for name, frame in facts.get("inputs", {}).items():
             hashes[name] = NOT_LOADED if frame is None else frame_sha256(frame)
             methods[name] = INPUT_HASH_METHOD
@@ -128,7 +131,6 @@ def build_run_record(
 
     if metadata.strategy_name == "carry":
         folder = Path(config.paths["contracts_processed"]) / metadata.asset
-        available = None
         hashes["contract_store"] = contract_store_sha256(folder)
         methods["contract_store"] = CONTRACT_STORE_METHOD
 
@@ -138,6 +140,7 @@ def build_run_record(
         "evaluation_error": evaluation_error,
         "data_available": available,
         "degradation_reason": reason,
+        "carry_chain": carry_chain,
         "ohlcv_sha256": frame_sha256(ohlcv),
         "ohlcv_hash_method": OHLCV_HASH_METHOD,
         "input_hashes": hashes,
