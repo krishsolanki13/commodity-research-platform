@@ -18,13 +18,19 @@ from typing import TYPE_CHECKING
 from fastapi import APIRouter, BackgroundTasks, HTTPException
 
 from api.models import (
+    ColumnarSeries,
+    ParameterStabilityResponse,
     TrainTestSplitResponse,
     ValidationLaunchRequest,
     ValidationReportResponse,
     ValidationStatusResponse,
     WalkForwardFoldResponse,
+    df_to_columnar,
 )
-from api.parameter_validation import validate_strategy_params
+from api.parameter_validation import (
+    validate_strategy_params,
+    validate_walk_forward_grid,
+)
 from src.core.provenance import as_json_fields
 
 if TYPE_CHECKING:
@@ -37,14 +43,21 @@ router = APIRouter(prefix="/api/validation", tags=["validation"])
 
 # ── State management ──────────────────────────────────────────────────────────
 # Matches the register/update/get helper pattern from the portfolio router.
-# Keys: status (queued|running|complete|failed), error (str|None), report (obj|None).
+# Keys: status (queued|running|complete|failed), error (str|None), report (obj|None),
+# completed and total (int|None, training evaluations of an optimise run).
 
 _validation_tasks: dict[str, dict] = {}
 
 
 def _register(run_id: str) -> None:
     """Register a new validation run with initial queued status."""
-    _validation_tasks[run_id] = {"status": "queued", "error": None, "report": None}
+    _validation_tasks[run_id] = {
+        "status": "queued",
+        "error": None,
+        "report": None,
+        "completed": None,
+        "total": None,
+    }
 
 
 def _update(run_id: str, status: str, **kwargs: object) -> None:
@@ -132,6 +145,9 @@ def _run_validation_task(
         catalog = _trial_catalog()
         registry = TrialRegistry(config, catalog=catalog)
 
+        def _progress(completed: int, total: int) -> None:
+            _update(validation_run_id, "running", completed=completed, total=total)
+
         validator = WalkForwardValidator(config, trial_registry=registry)
         report = validator.validate(
             asset=request.asset,
@@ -139,7 +155,12 @@ def _run_validation_task(
             parameters=request.parameters,
             n_splits=request.n_splits,
             embargo_bars=request.embargo_bars,
+            mode=request.mode,
+            grid=request.grid,
+            progress=_progress,
         )
+        # The id the caller polls with is the one the report must carry.
+        report.validation_run_id = validation_run_id
 
         # Persist to disk before updating in-memory state (disk is authoritative)
         run_dir = _VALIDATION_DIR / validation_run_id
@@ -200,8 +221,13 @@ def _save_validation_report(report: object, run_dir: Path) -> None:
                 "train_n_trades": fold.train_n_trades,
                 "test_n_trades": fold.test_n_trades,
                 "oos_is_sharpe_ratio": _safe(fold.oos_is_sharpe_ratio),
+                "chosen_parameters": fold.chosen_parameters,
+                "valid": fold.valid,
+                "invalid_reason": fold.invalid_reason,
             }
         )
+
+    series = report.oos_series
 
     data = {
         "validation_run_id": report.validation_run_id,
@@ -237,6 +263,18 @@ def _save_validation_report(report: object, run_dir: Path) -> None:
         "sharpe_se_method": report.sharpe_se_method,
         "trial_set_path": report.trial_set_path,
         "trial_set_sha256": report.trial_set_sha256,
+        "mode": report.mode,
+        "status": report.status,
+        "returns_basis": report.returns_basis,
+        "grid": report.grid,
+        "grid_sha256": report.grid_sha256,
+        "n_wfo_configs": report.n_wfo_configs,
+        "parameter_stability": report.parameter_stability,
+        "outsample_sortino": _safe(report.outsample_sortino),
+        "outsample_max_drawdown": _safe(report.outsample_max_drawdown),
+        "oos_series": None if series is None else df_to_columnar(series).model_dump(),
+        "n_folds_requested": report.n_folds_requested,
+        "n_folds_valid": report.n_folds_valid,
         **as_json_fields(report),
     }
     (run_dir / "validation_report.json").write_text(
@@ -270,8 +308,13 @@ def _report_to_response(data: dict) -> ValidationReportResponse:
                 train_n_trades=f.get("train_n_trades", 0),
                 test_n_trades=f.get("test_n_trades", 0),
                 oos_is_sharpe_ratio=f.get("oos_is_sharpe_ratio"),
+                chosen_parameters=f.get("chosen_parameters"),
+                valid=f.get("valid"),
+                invalid_reason=f.get("invalid_reason"),
             )
         )
+
+    series = data.get("oos_series")
 
     return ValidationReportResponse(
         validation_run_id=data["validation_run_id"],
@@ -309,6 +352,21 @@ def _report_to_response(data: dict) -> ValidationReportResponse:
         dsr_method=data.get("dsr_method"),
         sharpe_se_method=data.get("sharpe_se_method"),
         trial_set_sha256=data.get("trial_set_sha256"),
+        mode=data.get("mode", "fixed"),
+        status=data.get("status"),
+        returns_basis=data.get("returns_basis", "in_sample"),
+        grid=data.get("grid"),
+        grid_sha256=data.get("grid_sha256"),
+        n_wfo_configs=data.get("n_wfo_configs"),
+        parameter_stability=[
+            ParameterStabilityResponse(**entry)
+            for entry in data.get("parameter_stability") or []
+        ],
+        outsample_sortino=data.get("outsample_sortino"),
+        outsample_max_drawdown=data.get("outsample_max_drawdown"),
+        oos_series=None if series is None else ColumnarSeries(**series),
+        n_folds_requested=data.get("n_folds_requested"),
+        n_folds_valid=data.get("n_folds_valid"),
     )
 
 
@@ -328,7 +386,16 @@ async def launch_validation(
     """
     import datetime  # noqa: PLC0415
 
+    from src.core.config import Config  # noqa: PLC0415
+
     validate_strategy_params(request.strategy_name, request.parameters)
+    validate_walk_forward_grid(
+        request.strategy_name,
+        request.parameters,
+        request.mode,
+        request.grid,
+        Config.load("config/").strategies,
+    )
 
     now = datetime.datetime.now(datetime.UTC)
     validation_run_id = (
@@ -363,6 +430,8 @@ async def get_validation_status(validation_run_id: str) -> ValidationStatusRespo
             validation_run_id=validation_run_id,
             status=task["status"],
             error=task.get("error"),
+            completed=task.get("completed"),
+            total=task.get("total"),
         )
 
     # Disk fallback: completed runs survive server restarts

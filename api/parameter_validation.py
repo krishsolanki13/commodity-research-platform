@@ -15,6 +15,7 @@ from api.exceptions import ApiError
 from api.models import SIGNAL_THRESHOLD_MESSAGE, ParamSpec
 from api.routers.signals import STRATEGY_CATALOG
 from src.signal.entry_rules import resolve_entry_rule
+from src.validation.wfo import build_grid
 
 _ERROR_CODE = "INVALID_PARAMETERS"
 _ALLOWED_TEXT: dict[str, tuple[str, ...]] = {"gate": ("expanding", "none")}
@@ -101,6 +102,33 @@ def validate_strategy_params(strategy: str, params: Mapping[str, Any]) -> None:
             raise _reject(name, f"unknown parameter for {strategy}: {name}")
         _check_value(specs[name], value)
     _check_levels(strategy, params)
+
+
+def validate_walk_forward_grid(
+    strategy: str,
+    params: Mapping[str, Any],
+    mode: str,
+    grid: Sequence[Mapping[str, Any]] | None,
+    strategies: Mapping[str, Any],
+) -> None:
+    """Check the grid of a walk-forward request, point by point.
+
+    Raises:
+        ApiError: With code INVALID_PARAMETERS and status 422 for a grid in
+            fixed mode, an empty or oversized grid, or an invalid point.
+    """
+    if mode == "fixed":
+        if grid is not None:
+            raise _reject("grid", "grid applies only to mode optimise")
+        return
+    if strategy not in _CATALOG:
+        return
+    try:
+        points = build_grid(strategy, params, strategies, grid)
+    except ValueError as exc:
+        raise _reject("grid", str(exc)) from exc
+    for point in points:
+        validate_strategy_params(strategy, point.params)
 
 
 def validate_param_grid(strategy: str, grid: Mapping[str, Sequence[Any]]) -> None:
