@@ -32,6 +32,9 @@ logger = logging.getLogger(__name__)
 # Minimum trading days per regime for meaningful statistics
 _MIN_REGIME_DAYS = 20
 
+# Coverage bucket of the dates without a valid chain. It has no metrics.
+INSUFFICIENT = "insufficient"
+
 
 @dataclass
 class _TradeProxy:
@@ -176,33 +179,17 @@ class RegimeAttributionEngine:
                 package_versions=_prov["package_versions"],
             )
 
-        try:
-            curves = builder.build_historical_curves(
-                asset=asset,
-                dates=dates,
-                n_contracts=n_contracts,
-            )
-        except Exception as exc:  # noqa: BLE001
-            logger.warning(
-                "RegimeAttributionEngine: curve build failed for '%s': %s",
-                asset,
-                exc,
-            )
-            return RegimeAttributionReport(
-                run_id=run_id,
-                asset=asset,
-                strategy_name=strategy_name,
-                n_contracts=n_contracts,
-                computation_date=datetime.date.today(),
-                total_days_in_run=len(dates),
-                git_sha=_prov["git_sha"],
-                dirty_flag=_prov["dirty_flag"],
-                package_versions=_prov["package_versions"],
-            )
+        curves = builder.build_historical_curves(
+            asset=asset,
+            dates=dates,
+            n_contracts=n_contracts,
+        )
 
         analyzer = TermStructureAnalyzer()
         # ADR-001: do not pass continuous closes into regime classification
-        snapshots = analyzer.analyze_series(curves=curves)
+        snapshots = analyzer.analyze_series(
+            curves=[curve for curve in curves if curve.has_valid_chain]
+        )
 
         # Map date → regime string
         regime_map: dict[datetime.date, str] = {
@@ -210,12 +197,14 @@ class RegimeAttributionEngine:
         }
 
         # ── Step 2: Align regime with P&L series ─────────────────────────
+        # A date without a valid chain has no regime: it is counted as
+        # insufficient, never as flat.
         regime_series = pd.Series(
-            [regime_map.get(d) for d in dates],
+            [regime_map.get(d, INSUFFICIENT) for d in dates],
             index=pnl_series.index,
         )
 
-        n_with_regime = regime_series.notna().sum()
+        n_with_regime = int((regime_series != INSUFFICIENT).sum())
         logger.info(
             "RegimeAttributionEngine: %d / %d bars have regime data",
             n_with_regime,
@@ -289,6 +278,10 @@ class RegimeAttributionEngine:
                 n_trades=regime_trade_count,
                 win_rate=win_rate,
             )
+
+        regime_coverage[INSUFFICIENT] = (
+            (total_days - n_with_regime) / total_days if total_days > 0 else 0.0
+        )
 
         # Dominant regime
         dominant = max(regime_coverage, key=lambda r: regime_coverage[r])

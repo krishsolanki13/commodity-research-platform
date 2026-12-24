@@ -16,6 +16,9 @@ Exit codes:
     4  every price series matches and another input differs
     5  legacy run: the equity curve differs, cause not known
 
+A carry run saved without carry_chain whose equity curve differs exits 5: the
+chain selection of that time is not reproduced.
+
 A legacy run is one saved without input hashes. It is replayed over its
 recorded window at levels of 0, or by its stored signal_threshold where the
 stored positions show that the threshold was applied. A legacy spread run is
@@ -90,6 +93,8 @@ def _replay(run_dir: Path) -> int:
     if original.empty:
         raise ValueError("the stored equity curve is empty")
     legacy = stored.get("ohlcv_sha256") is None
+    old_chain = strategy == "carry" and stored.get("carry_chain") is None
+    chain_note = "the chain selection of that time is not reproduced"
 
     print(f"  asset:    {asset}")
     print(f"  strategy: {strategy}")
@@ -180,6 +185,8 @@ def _replay(run_dir: Path) -> int:
         print("MISMATCH: legacy run: cause not known")
         if legacy_spread:
             print("the spread gate of that time is not reproduced")
+        if old_chain:
+            print(chain_note)
         return 5
 
     record = build_run_record(
@@ -201,6 +208,9 @@ def _replay(run_dir: Path) -> int:
         print(f"  input {name}: {state}{note}")
 
     print()
+    if old_chain and not same_equity:
+        print(f"MISMATCH: carry run saved without carry_chain: {chain_note}")
+        return 5
     if differing:
         heading = "equity matches, inputs changed" if same_equity else "inputs changed"
         print(f"{heading}: {', '.join(differing)}")

@@ -94,6 +94,7 @@ async def get_curve_pca(
                         f"{coverage_start} onward."
                     ),
                     "curve_coverage_start": str(coverage_start),
+                    "first_valid_date": str(coverage_start),
                 },
             )
     else:

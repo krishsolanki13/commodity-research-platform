@@ -422,7 +422,7 @@ def test_contract_data_loader_load_curve_returns_sorted_contracts(
 ) -> None:
     """ContractDataLoader.load_curve() returns contracts sorted by delivery date."""
     store = ContractParquetStore(tmp_config)
-    for ticker, month in [("GCH25", 3), ("GCF25", 1), ("GCG25", 2)]:
+    for ticker, month in [("GCM25", 6), ("GCG25", 2), ("GCJ25", 4)]:
         df = _make_contract_ohlcv(5, ticker)
         meta = ContractMetadata(
             ticker=ticker,

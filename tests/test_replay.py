@@ -413,3 +413,32 @@ def test_a_carry_run_checks_its_contract_files(
     assert replay(run_id)[0] == 0
     _write(contract.with_name("GCG26.parquet"), _prices(n=30, seed=2))
     assert replay(run_id)[0] == 4
+
+
+def test_a_carry_run_saved_without_its_chain_that_differs_gives_5(
+    env: Config, replay, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from src.signal.carry import CarrySignal
+
+    def alternate(self, feature_frame) -> pd.Series:
+        index = feature_frame.data.index
+        values = np.where(np.arange(len(index)) // 40 % 2 == 0, 1.0, -1.0)
+        return pd.Series(values, index=index, name="carry")
+
+    monkeypatch.setattr(CarrySignal, "generate", alternate)
+    contract = tmp_path / "contracts" / "gold" / "GCZ25.parquet"
+    _write(contract, _prices(n=30))
+    contract.with_name("GCZ25.meta.json").write_text("{}", encoding="utf-8")
+    run_id = _save(env, "gold", "carry", {})
+    params = Path(env.paths["runs"]) / run_id / "params.json"
+    stored = json.loads(params.read_text(encoding="utf-8"))
+    del stored["carry_chain"]
+    params.write_text(json.dumps(stored), encoding="utf-8")
+
+    assert replay(run_id)[0] == 0
+
+    _dearer(monkeypatch)
+    code, out = replay(run_id)
+
+    assert code == 5, out
+    assert "the chain selection of that time is not reproduced" in out

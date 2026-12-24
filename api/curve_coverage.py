@@ -1,6 +1,6 @@
 """Live curve-coverage dates for curve-dependent strategies (Carry).
 
-Computes the earliest date an asset's futures curve has >= 2 points,
+Computes the dates on which an asset has a valid carry chain,
 cached in memory until invalidate_curve_coverage_cache() is called
 (e.g. after a contract-data acquisition run).
 """
@@ -14,7 +14,8 @@ from fastapi import HTTPException
 
 logger = logging.getLogger(__name__)
 
-_coverage_cache: dict[tuple[str, int], datetime.date | None] = {}
+# asset -> (dates with a valid chain, number of dates looked at)
+_coverage_cache: dict[str, tuple[list[datetime.date], int]] = {}
 
 
 def invalidate_curve_coverage_cache(asset: str | None = None) -> None:
@@ -22,25 +23,21 @@ def invalidate_curve_coverage_cache(asset: str | None = None) -> None:
     if asset is None:
         _coverage_cache.clear()
         return
-    for key in [k for k in _coverage_cache if k[0] == asset]:
-        del _coverage_cache[key]
+    _coverage_cache.pop(asset, None)
 
 
-def get_curve_coverage_start(asset: str, n_contracts: int = 4) -> datetime.date | None:
-    """Return cached earliest usable curve date, computing it on first miss."""
-    key = (asset, n_contracts)
-    if key not in _coverage_cache:
-        _coverage_cache[key] = compute_curve_coverage_start(asset, n_contracts)
-    return _coverage_cache[key]
+def get_valid_chain_dates(asset: str) -> tuple[list[datetime.date], int]:
+    """Return the cached valid-chain dates, computing them on first miss."""
+    if asset not in _coverage_cache:
+        _coverage_cache[asset] = compute_valid_chain_dates(asset)
+    return _coverage_cache[asset]
 
 
-def compute_curve_coverage_start(
-    asset: str, n_contracts: int = 4
-) -> datetime.date | None:
-    """Find the earliest date this asset's curve has >= 2 valid points.
+def compute_valid_chain_dates(asset: str) -> tuple[list[datetime.date], int]:
+    """Scan the continuous trading days for the dates with a valid chain.
 
-    Binary-searches trading days in the continuous OHLCV index. Result
-    moves earlier automatically as accumulated contract history grows.
+    Returns the sorted valid dates and the number of days looked at. The result
+    grows as contract history accumulates.
     """
     from src.commodity.curve import FuturesCurveBuilder  # noqa: PLC0415
     from src.core.config import Config  # noqa: PLC0415
@@ -49,35 +46,32 @@ def compute_curve_coverage_start(
     config = Config.load()
     ohlcv = DataLoader(config).load(asset)
     if ohlcv.empty:
-        return None
+        return [], 0
 
     dates = [ts.date() for ts in ohlcv.index]
-    builder = FuturesCurveBuilder(config)
-
-    def _usable(obs: datetime.date) -> bool:
-        try:
-            curve = builder.build(asset, observation_date=obs, n_contracts=n_contracts)
-            return curve.n_points >= 2
-        except Exception:  # noqa: BLE001
-            return False
-
-    lo, hi = 0, len(dates) - 1
-    found: datetime.date | None = None
-    while lo <= hi:
-        mid = (lo + hi) // 2
-        if _usable(dates[mid]):
-            found = dates[mid]
-            hi = mid - 1
-        else:
-            lo = mid + 1
+    curves = FuturesCurveBuilder(config).build_historical_curves(
+        asset=asset, dates=dates, n_contracts=2
+    )
+    valid = [curve.observation_date for curve in curves if curve.has_valid_chain]
 
     logger.info(
-        "curve coverage start for %s (n_contracts=%d): %s",
+        "curve coverage for %s: valid chain on %d of %d days, first %s",
         asset,
-        n_contracts,
-        found,
+        len(valid),
+        len(dates),
+        valid[0] if valid else None,
     )
-    return found
+    return valid, len(dates)
+
+
+def get_curve_coverage_start(asset: str, n_contracts: int = 4) -> datetime.date | None:
+    """Return the first date with a valid chain, or None.
+
+    Validity rests on the front and second contracts, so the date is the same
+    for every n_contracts; the argument stays for the callers that pass it.
+    """
+    valid, _ = get_valid_chain_dates(asset)
+    return valid[0] if valid else None
 
 
 def raise_if_insufficient_curve_coverage(
@@ -102,6 +96,7 @@ def raise_if_insufficient_curve_coverage(
                 "code": "INSUFFICIENT_CURVE_COVERAGE",
                 "message": f"No usable curve data found for {asset} at any date.",
                 "curve_coverage_start": None,
+                "first_valid_date": None,
             },
         )
 
@@ -120,5 +115,6 @@ def raise_if_insufficient_curve_coverage(
                     f"{coverage_start} onward."
                 ),
                 "curve_coverage_start": str(coverage_start),
+                "first_valid_date": str(coverage_start),
             },
         )

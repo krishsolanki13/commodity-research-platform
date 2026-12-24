@@ -48,6 +48,17 @@ def test_curves_available_contains_at_least_one_platform_asset() -> None:
     ), f"Expected at least one platform asset in /api/curves/available, got: {assets}"
 
 
+def _assert_regime_matches_chain(data: dict) -> None:
+    """A regime exactly when the date has a valid chain, else the reason."""
+    if data["chain_status"] == "valid":
+        assert data["regime"] in ("contango", "backwardation", "flat")
+    else:
+        assert data["chain_status"] == "no_valid_chain"
+        assert data["reason"]
+        assert data["regime"] is None
+        assert data["points"] == []
+
+
 @pytest.mark.slow
 @pytest.mark.timeout(0)
 def test_curves_snapshot_returns_200_and_required_fields() -> None:
@@ -61,7 +72,7 @@ def test_curves_snapshot_returns_200_and_required_fields() -> None:
     data = response.json()
     assert data["asset"] == asset
     assert "observation_date" in data
-    assert data["regime"] in ("contango", "backwardation", "flat")
+    _assert_regime_matches_chain(data)
     assert isinstance(data["points"], list)
     assert isinstance(data["n_contracts"], int)
 
@@ -108,8 +119,12 @@ def test_curves_history_returns_snapshots_with_correct_structure() -> None:
     assert data["asset"] == asset_to_test
     assert isinstance(data["snapshots"], list)
     assert data["n_snapshots"] == len(data["snapshots"])
+    assert data["n_dates"] == len(data["snapshots"])
+    assert data["n_valid"] == sum(snap["valid"] for snap in data["snapshots"])
     required = {
         "observation_date",
+        "valid",
+        "reason",
         "regime",
         "n_contracts",
         "annualized_slope_pct",
@@ -118,7 +133,12 @@ def test_curves_history_returns_snapshots_with_correct_structure() -> None:
     }
     for snap in data["snapshots"]:
         assert not (required - set(snap.keys()))
-        assert snap["regime"] in ("contango", "backwardation", "flat")
+        if snap["valid"]:
+            assert snap["regime"] in ("contango", "backwardation", "flat")
+        else:
+            assert snap["reason"]
+            assert snap["regime"] is None
+            assert snap["front_price"] is None
         assert "NaN" not in json.dumps(
             snap
         ), f"NaN in snapshot {snap['observation_date']} — must be null"
@@ -148,5 +168,5 @@ def test_curves_snapshot_historical_observation_date() -> None:
     assert (
         data["observation_date"] <= "2025-06-01"
     ), f"Expected observation_date <= 2025-06-01, got {data['observation_date']}"
-    assert data["regime"] in ("contango", "backwardation", "flat")
+    _assert_regime_matches_chain(data)
     assert "NaN" not in response.text
