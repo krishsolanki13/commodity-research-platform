@@ -1,10 +1,11 @@
 """RiskEngine: portfolio and per-asset risk analytics.
 
-Computes historical Value at Risk (VaR), Expected Shortfall (CVaR),
-and notional exposure from MultiAssetBacktestResult.
+Computes historical Value at Risk (VaR), Expected Shortfall (CVaR), its
+out-of-sample backtest, contributions to P&L volatility and notional exposure
+from MultiAssetBacktestResult.
 
-Methodology: historical simulation. No parametric (normal) distribution
-assumption — correct for fat-tailed commodity futures return distributions.
+Methodology: historical simulation (src.risk.historical_var). No parametric
+(normal) distribution assumption.
 
 Architecture: Layer 6 (Risk Analytics) — Phase 3.
 Stateless: each compute() call is independent.
@@ -18,9 +19,32 @@ import logging
 import math
 from datetime import date
 
+import numpy as np
 import pandas as pd
 
-from src.core.types import CorrelationReport, MultiAssetBacktestResult, RiskReport
+from src.core.returns import align_to_calendar
+from src.core.types import (
+    CorrelationReport,
+    MultiAssetBacktestResult,
+    RiskReport,
+    VarBacktest,
+)
+from src.risk.historical_var import (
+    MIN_ACTIVE_DAYS,
+    MIN_WINDOW_OBS,
+    historical_var_es,
+    not_applicable,
+    var_backtest,
+)
+
+CTR_METHOD = "euler_covariance"
+
+
+def _share(amount: float, base: float) -> float:
+    """amount / base, NaN when the base is not positive or the amount is NaN."""
+    if not base > 0 or math.isnan(amount):
+        return float("nan")
+    return amount / base
 
 
 class RiskEngine:
@@ -51,23 +75,21 @@ class RiskEngine:
     ) -> RiskReport:
         """Compute portfolio and per-asset risk metrics.
 
-        All VaR and ES values use the most recent lookback_days trading days
-        of the PnL series (historical simulation window).
+        VaR, ES, asset VaR, diversification and contributions use the last
+        lookback_days dates of the portfolio P&L. The backtest rolls a window
+        of the same length over the whole series. Asset P&L is placed on the
+        portfolio's dates with align_to_calendar.
 
         Args:
             multi_result: MultiAssetBacktestResult from MultiAssetRunner.run().
                 Requires: asset_results, portfolio_pnl_series.
-            lookback_days: Rolling window for historical simulation.
+            lookback_days: Window for historical simulation.
                 Default 252 (~1 trading year). Must be >= 20.
-            corr_report: CorrelationReport from CorrelationEngine.compute().
-                Required to populate contribution-to-vol. If omitted,
-                those fields are empty dicts. Prefer
-                ``compute_correlation_and_risk()`` in
-                ``src.analytics.correlation`` so callers cannot drop it.
+            corr_report: Accepted so that existing callers keep working. It is
+                not used: contributions come from the asset P&L of the window.
 
         Returns:
-            RiskReport with portfolio VaR/ES, per-asset VaR, and notional
-            exposure. Individual metrics may be NaN if insufficient data.
+            RiskReport. Individual figures are NaN if there is not enough data.
 
         Raises:
             ValueError: If asset_results is empty.
@@ -77,7 +99,7 @@ class RiskEngine:
             raise ValueError(
                 "RiskEngine.compute(): no asset results in MultiAssetBacktestResult."
             )
-        if lookback_days < 20:
+        if lookback_days < MIN_WINDOW_OBS:
             raise ValueError(
                 f"RiskEngine.compute(): lookback_days={lookback_days} must be >= 20."
             )
@@ -88,88 +110,81 @@ class RiskEngine:
         initial_capital_total = initial_capital_per_asset * len(multi_result.assets)
 
         # ── Portfolio-level VaR and ES ────────────────────────────────────
-        port_pnl = multi_result.portfolio_pnl_series
+        port_pnl = multi_result.portfolio_pnl_series.dropna()
+        window_dates = port_pnl.index[-lookback_days:]
+        as_of_date = window_dates[-1].date() if len(window_dates) else None
 
-        portfolio_var_95 = self._compute_var(port_pnl, 0.95, lookback_days)
-        portfolio_var_99 = self._compute_var(port_pnl, 0.99, lookback_days)
-        portfolio_es_95 = self._compute_es(port_pnl, 0.95, lookback_days)
-        portfolio_es_99 = self._compute_es(port_pnl, 0.99, lookback_days)
+        var_95 = self._compute_var(port_pnl, 0.95, lookback_days)
+        var_99 = self._compute_var(port_pnl, 0.99, lookback_days)
+        es_95 = self._compute_es(port_pnl, 0.95, lookback_days)
+        es_99 = self._compute_es(port_pnl, 0.99, lookback_days)
 
-        portfolio_var_95_pct = (
-            portfolio_var_95 / initial_capital_total
-            if initial_capital_total > 0 and not math.isnan(portfolio_var_95)
-            else float("nan")
-        )
-        portfolio_var_99_pct = (
-            portfolio_var_99 / initial_capital_total
-            if initial_capital_total > 0 and not math.isnan(portfolio_var_99)
-            else float("nan")
-        )
-
-        # ── Per-asset VaR ─────────────────────────────────────────────────
-        asset_var_95: dict[str, float] = {}
-        asset_var_99: dict[str, float] = {}
-
-        for asset, bt_result in multi_result.asset_results.items():
-            asset_var_95[asset] = self._compute_var(
-                bt_result.pnl_series, 0.95, lookback_days
-            )
-            asset_var_99[asset] = self._compute_var(
-                bt_result.pnl_series, 0.99, lookback_days
-            )
+        # -- Per-asset P&L on the portfolio's dates, and VaR ---------------
+        asset_pnl = {
+            asset: align_to_calendar(result.pnl_series, port_pnl.index)
+            for asset, result in multi_result.asset_results.items()
+        }
+        asset_var_95 = {
+            asset: self._compute_var(pnl, 0.95, lookback_days)
+            for asset, pnl in asset_pnl.items()
+        }
+        asset_var_99 = {
+            asset: self._compute_var(pnl, 0.99, lookback_days)
+            for asset, pnl in asset_pnl.items()
+        }
+        window = pd.DataFrame(asset_pnl, index=port_pnl.index).loc[window_dates]
+        idle = [asset for asset in window.columns if not (window[asset] != 0).any()]
 
         # ── Notional exposure ─────────────────────────────────────────────
         avg_gross: dict[str, float] = {}
         avg_net: dict[str, float] = {}
+        gross_by_date = pd.Series(0.0, index=window_dates)
 
         for asset, bt_result in multi_result.asset_results.items():
             gross, net = self._compute_notional_exposure(bt_result.positions)
             avg_gross[asset] = gross
             avg_net[asset] = net
+            if bt_result.positions is not None and len(bt_result.positions):
+                held = bt_result.positions.reindex(window_dates).fillna(0.0)
+                gross_by_date = gross_by_date + held.abs()
 
         total_avg_gross = sum(v for v in avg_gross.values() if not math.isnan(v))
         total_avg_net = sum(v for v in avg_net.values() if not math.isnan(v))
-
-        # ── EM4: Kupiec VaR Backtesting ───────────────────────────────────────
-        kupiec_fields = self._compute_kupiec(
-            port_pnl=port_pnl,
-            var_95=portfolio_var_95,
-            var_99=portfolio_var_99,
-            lookback_days=lookback_days,
+        window_gross = (
+            float(gross_by_date.mean()) if len(gross_by_date) else float("nan")
         )
 
-        # ── EM4: Contribution to Strategy Volatility ──────────────────────────
-        if corr_report is None:
-            self._logger.warning(
-                "RiskEngine: corr_report not passed for run %s — "
-                "asset_contribution_to_vol will be empty. Use "
-                "src.analytics.correlation.compute_correlation_and_risk() "
-                "or pass corr_report=CorrelationEngine().compute(multi_result).",
-                multi_result.run_id,
-            )
-        contribution_fields = self._compute_contribution_to_risk(
-            assets=multi_result.assets,
-            avg_gross_notional_by_asset=avg_gross,
-            total_avg_gross_notional=total_avg_gross,
-            corr_report=corr_report,
+        # -- Diversification -----------------------------------------------
+        diversification_excluded = [
+            asset
+            for asset in window.columns
+            if asset in idle or math.isnan(asset_var_99[asset])
+        ]
+        ratio = self._compute_diversification(
+            asset_pnl, asset_var_99, diversification_excluded, lookback_days
+        )
+
+        # -- Backtest ------------------------------------------------------
+        portfolio_backtest = var_backtest(port_pnl, window=lookback_days)
+        asset_backtests = {
+            asset: self._asset_backtest(pnl, lookback_days)
+            for asset, pnl in asset_pnl.items()
+        }
+
+        # -- Contribution to P&L volatility --------------------------------
+        contribution_usd, contribution_pct, pnl_vol = (
+            self._compute_contribution_to_risk(window.drop(columns=idle))
         )
 
         self._logger.info(
             "RiskEngine: %s — VaR99=%.0f (%.2f%% of capital), "
-            "ES99=%.0f, gross_notional=%.0f"
-            ", exceptions_99=%d (%.1f%%), contribution_pct=%s",
+            "ES99=%.0f, gross_notional=%.0f, contribution_pct=%s",
             multi_result.run_id,
-            portfolio_var_99,
-            portfolio_var_99_pct * 100
-            if not math.isnan(portfolio_var_99_pct)
-            else float("nan"),
-            portfolio_es_99,
+            var_99,
+            _share(var_99, initial_capital_total) * 100,
+            es_99,
             total_avg_gross,
-            kupiec_fields["exceptions_99"],
-            float(kupiec_fields["exception_rate_99"]) * 100
-            if not math.isnan(float(kupiec_fields["exception_rate_99"]))
-            else float("nan"),
-            {k: f"{v:.2%}" for k, v in contribution_fields["contribution_pct"].items()},
+            {k: f"{v:.2%}" for k, v in contribution_pct.items()},
         )
 
         return RiskReport(
@@ -179,29 +194,36 @@ class RiskEngine:
             computation_date=date.today(),
             lookback_days=lookback_days,
             initial_capital_total=initial_capital_total,
-            portfolio_var_95=portfolio_var_95,
-            portfolio_var_99=portfolio_var_99,
-            portfolio_var_95_pct=portfolio_var_95_pct,
-            portfolio_var_99_pct=portfolio_var_99_pct,
-            portfolio_es_95=portfolio_es_95,
-            portfolio_es_99=portfolio_es_99,
+            portfolio_var_95=var_95,
+            portfolio_var_99=var_99,
+            portfolio_var_95_pct=_share(var_95, initial_capital_total),
+            portfolio_var_99_pct=_share(var_99, initial_capital_total),
+            portfolio_es_95=es_95,
+            portfolio_es_99=es_99,
             asset_var_95=asset_var_95,
             asset_var_99=asset_var_99,
             avg_gross_notional_by_asset=avg_gross,
             avg_net_notional_by_asset=avg_net,
             total_avg_gross_notional=total_avg_gross,
             total_avg_net_notional=total_avg_net,
-            # EM4 — Kupiec VaR backtesting
-            n_backtesting_days=int(kupiec_fields["n_days"]),
-            exceptions_95=int(kupiec_fields["exceptions_95"]),
-            exceptions_99=int(kupiec_fields["exceptions_99"]),
-            exception_rate_95=float(kupiec_fields["exception_rate_95"]),
-            exception_rate_99=float(kupiec_fields["exception_rate_99"]),
-            kupiec_lr_99=float(kupiec_fields["kupiec_lr_99"]),
-            kupiec_pvalue_99=float(kupiec_fields["kupiec_pvalue_99"]),
-            # EM4 — Contribution to strategy volatility
-            asset_contribution_to_vol=contribution_fields["contribution_to_vol"],
-            asset_contribution_to_vol_pct=contribution_fields["contribution_pct"],
+            as_of_date=as_of_date,
+            n_obs=len(window_dates),
+            portfolio_es_95_pct=_share(es_95, initial_capital_total),
+            portfolio_es_99_pct=_share(es_99, initial_capital_total),
+            avg_gross_notional_window=window_gross,
+            portfolio_var_95_pct_gross=_share(var_95, window_gross),
+            portfolio_var_99_pct_gross=_share(var_99, window_gross),
+            portfolio_es_95_pct_gross=_share(es_95, window_gross),
+            portfolio_es_99_pct_gross=_share(es_99, window_gross),
+            diversification_ratio=ratio,
+            diversification_excluded=diversification_excluded,
+            var_backtest=portfolio_backtest,
+            asset_var_backtest=asset_backtests,
+            asset_contribution_to_vol_usd=contribution_usd,
+            asset_contribution_to_vol_pct=contribution_pct,
+            portfolio_pnl_vol_usd=pnl_vol,
+            ctr_method=CTR_METHOD,
+            ctr_excluded=idle,
         )
 
     def _compute_var(
@@ -210,33 +232,21 @@ class RiskEngine:
         confidence: float,
         lookback_days: int,
     ) -> float:
-        """Compute historical VaR at the given confidence level.
-
-        VaR is expressed as a positive USD loss magnitude.
-
-        Method:
-            1. Take the most recent lookback_days values of pnl_series
-            2. The VaR at confidence c = |quantile(1 - c)| of the PnL dist
-               e.g. at 99%: the 1st percentile worst PnL, made positive
+        """Historical VaR of the last lookback_days values of a P&L series.
 
         Args:
-            pnl_series: Daily P&L series in USD.
-            confidence: Confidence level (0.95 or 0.99 typically).
-            lookback_days: Historical simulation window length.
+            pnl_series: Daily P&L in USD; losses are negative.
+            confidence: Level such as 0.95 or 0.99.
+            lookback_days: Length of the window.
 
         Returns:
-            VaR as positive USD loss. NaN if fewer than 20 valid observations.
+            Positive loss magnitude; NaN with fewer than 20 observations.
         """
         clean = pnl_series.dropna()
-        if len(clean) < 20:
+        if len(clean) < MIN_WINDOW_OBS:
             return float("nan")
-
-        recent = clean.iloc[-lookback_days:]
-        if len(recent) < 20:
-            return float("nan")
-
-        quantile_value = float(recent.quantile(1.0 - confidence))
-        return abs(quantile_value)
+        recent = clean.iloc[-lookback_days:].to_numpy(dtype=float)
+        return historical_var_es(recent, confidence)[0]
 
     def _compute_es(
         self,
@@ -244,37 +254,58 @@ class RiskEngine:
         confidence: float,
         lookback_days: int,
     ) -> float:
-        """Compute Expected Shortfall (CVaR) at the given confidence level.
-
-        ES is the mean of losses beyond the VaR threshold.
-        Always >= VaR at the same confidence level.
-        ES is a coherent risk measure; VaR is not.
+        """Expected Shortfall of the last lookback_days values of a P&L series.
 
         Args:
-            pnl_series: Daily P&L series in USD.
-            confidence: Confidence level (0.95 or 0.99 typically).
-            lookback_days: Historical simulation window length.
+            pnl_series: Daily P&L in USD; losses are negative.
+            confidence: Level such as 0.95 or 0.99.
+            lookback_days: Length of the window.
 
         Returns:
-            ES as positive USD loss. NaN if no observations beyond VaR threshold
-            or fewer than 20 valid observations.
+            Positive loss magnitude, at least the VaR of the same window; NaN
+            with fewer than 20 observations.
         """
         clean = pnl_series.dropna()
-        if len(clean) < 20:
+        if len(clean) < MIN_WINDOW_OBS:
             return float("nan")
+        recent = clean.iloc[-lookback_days:].to_numpy(dtype=float)
+        return historical_var_es(recent, confidence)[1]
 
-        recent = clean.iloc[-lookback_days:]
-        if len(recent) < 20:
+    def _compute_diversification(
+        self,
+        asset_pnl: dict[str, pd.Series],
+        asset_var_99: dict[str, float],
+        excluded: list[str],
+        lookback_days: int,
+    ) -> float:
+        """Sum of asset VaR99 over the VaR99 of the same assets' summed P&L.
+
+        Args:
+            asset_pnl: P&L of each asset on the portfolio's dates.
+            asset_var_99: VaR99 of each asset over the window.
+            excluded: Assets left out of the numerator and the denominator.
+            lookback_days: Length of the window.
+
+        Returns:
+            The ratio; NaN when no asset is left or the denominator is zero.
+        """
+        kept = [asset for asset in asset_pnl if asset not in excluded]
+        if not kept:
             return float("nan")
+        together = sum((asset_pnl[asset] for asset in kept[1:]), asset_pnl[kept[0]])
+        combined = self._compute_var(together, 0.99, lookback_days)
+        return _share(sum(asset_var_99[asset] for asset in kept), combined)
 
-        var_threshold = float(recent.quantile(1.0 - confidence))
-        tail_losses = recent[recent <= var_threshold]
-
-        if len(tail_losses) == 0:
-            # No observations beyond VaR — return VaR as fallback
-            return abs(var_threshold)
-
-        return abs(float(tail_losses.mean()))
+    def _asset_backtest(self, pnl: pd.Series, lookback_days: int) -> VarBacktest:
+        """Backtest one asset, if its last window has enough days with P&L."""
+        active = int((pnl.iloc[-lookback_days:] != 0).sum())
+        if active < MIN_ACTIVE_DAYS:
+            return not_applicable(
+                lookback_days,
+                f"{active} days with P&L in the last {lookback_days}; "
+                f"{MIN_ACTIVE_DAYS} are needed",
+            )
+        return var_backtest(pnl, window=lookback_days)
 
     def _compute_notional_exposure(
         self,
@@ -307,203 +338,40 @@ class RiskEngine:
 
         return avg_gross, avg_net
 
-    # ── EM4: Kupiec VaR Backtesting ───────────────────────────────────────────
-
-    def _compute_kupiec(
-        self,
-        port_pnl: pd.Series,
-        var_95: float,
-        var_99: float,
-        lookback_days: int,
-    ) -> dict[str, int | float]:
-        """Compute Kupiec (1995) VaR backtesting statistics.
-
-        Counts exception days (actual loss > VaR) and tests whether the
-        exception rate matches the stated confidence level via a likelihood
-        ratio test. LR ~ chi-squared(1) under H0 (correct calibration).
-
-        Args:
-            port_pnl: Portfolio daily P&L series (signed — losses are negative).
-            var_95: Portfolio VaR at 95% confidence (positive magnitude).
-            var_99: Portfolio VaR at 99% confidence (positive magnitude).
-            lookback_days: Rolling window for backtesting.
-
-        Returns:
-            Dict with keys: n_days, exceptions_95, exceptions_99,
-            exception_rate_95, exception_rate_99, kupiec_lr_99, kupiec_pvalue_99.
-        """
-        clean = port_pnl.dropna()
-        recent = clean.iloc[-lookback_days:]
-        N = len(recent)  # noqa: N806
-
-        nan_result: dict[str, int | float] = {
-            "n_days": N,
-            "exceptions_95": 0,
-            "exceptions_99": 0,
-            "exception_rate_95": float("nan"),
-            "exception_rate_99": float("nan"),
-            "kupiec_lr_99": float("nan"),
-            "kupiec_pvalue_99": float("nan"),
-        }
-
-        if N < 30 or math.isnan(var_99):
-            return nan_result
-
-        # Exceptions: days where pnl < -var (pnl is signed; var is positive magnitude)
-        x_95 = int((recent < -var_95).sum())
-        x_99 = int((recent < -var_99).sum())
-
-        er_95 = x_95 / N
-        er_99 = x_99 / N
-
-        lr_99, pv_99 = self._kupiec_lr(x_99, N, confidence=0.99)
-
-        return {
-            "n_days": N,
-            "exceptions_95": x_95,
-            "exceptions_99": x_99,
-            "exception_rate_95": er_95,
-            "exception_rate_99": er_99,
-            "kupiec_lr_99": lr_99,
-            "kupiec_pvalue_99": pv_99,
-        }
-
-    def _kupiec_lr(
-        self,
-        x: int,
-        N: int,  # noqa: N803
-        confidence: float,
-    ) -> tuple[float, float]:
-        """Compute Kupiec likelihood ratio and p-value.
-
-        H0: exception rate = 1 - confidence (correctly calibrated VaR).
-        LR = -2 x log[ L(H0) / L(H1) ] where L is the binomial likelihood.
-        LR ~ chi-squared(1) under H0.
-
-        Returns:
-            (lr_statistic, pvalue). Both NaN at boundary cases (x=0 or x=N).
-        """
-        p_0 = 1.0 - confidence  # expected exception rate under H0
-        p_hat = x / N  # observed exception rate
-
-        if p_hat == 0.0 or p_hat == 1.0 or x == 0:
-            return float("nan"), float("nan")
-
-        try:
-            lr = -2.0 * (
-                x * math.log(p_0 / p_hat)
-                + (N - x) * math.log((1.0 - p_0) / (1.0 - p_hat))
-            )
-        except (ValueError, ZeroDivisionError):
-            return float("nan"), float("nan")
-
-        pvalue = self._chi2_1_sf(lr)
-        return float(lr), float(pvalue)
-
-    def _chi2_1_sf(self, x: float) -> float:
-        """Survival function (1 - CDF) of chi-squared(1) distribution at x.
-
-        scipy 1.18.0 is available — uses scipy.stats.chi2.sf as primary.
-        Falls back to erfc(sqrt(x/2)), which is exact for df=1.
-        """
-        if math.isnan(x) or x < 0:
-            return float("nan")
-        try:
-            import scipy.stats  # noqa: PLC0415
-
-            return float(scipy.stats.chi2.sf(x, df=1))
-        except ImportError:
-            return float(math.erfc(math.sqrt(x / 2.0)))
-
-    # ── EM4: Contribution to Strategy Volatility ──────────────────────────────
-
     def _compute_contribution_to_risk(
         self,
-        assets: list[str],
-        avg_gross_notional_by_asset: dict[str, float],
-        total_avg_gross_notional: float,
-        corr_report: CorrelationReport | None,
-        risk_report_partial: None = None,
-    ) -> dict[str, dict[str, float]]:
-        """Compute per-asset contribution to portfolio strategy volatility.
+        window: pd.DataFrame,
+    ) -> tuple[dict[str, float], dict[str, float], float]:
+        """Euler decomposition of the daily P&L volatility of the window.
 
-        Uses notional weights and the correlation-based covariance matrix
-        to decompose portfolio vol into per-asset marginal contributions.
+        With cov the covariance matrix (ddof=1) of the assets' daily P&L and 1
+        a vector of ones, sigma_p = sqrt(1' cov 1) is the volatility of their
+        sum and CTR_i = (cov 1)_i / sigma_p, so the CTR_i sum to sigma_p.
 
-        CTR_i = w_i x (Sw)_i / sqrt(w^T S w)
-        where S_ij = corr_ij x vol_i x vol_j
-
-        Vol values are strategy P&L vols from CorrelationReport
-        (2-8%/yr for EMA 50/200), not commodity price vols (15-60%/yr).
-        The decomposition is internally consistent.
+        Args:
+            window: Daily P&L in USD, one column per asset that has P&L.
 
         Returns:
-            Dict with keys:
-              'contribution_to_vol': dict[str, float] -- CTR_i in vol units
-              'contribution_pct': dict[str, float] -- CTR_i / port_vol (sums ~1.0)
-            Both empty dicts if corr_report is None or computation fails.
+            (CTR in USD, CTR / sigma_p, sigma_p). Empty dicts and NaN when
+            sigma_p is zero or there are fewer than 2 observations.
         """
-        empty: dict[str, dict[str, float]] = {
-            "contribution_to_vol": {},
-            "contribution_pct": {},
+        nothing: tuple[dict[str, float], dict[str, float], float] = (
+            {},
+            {},
+            float("nan"),
+        )
+        if window.shape[1] == 0 or len(window) < 2:
+            return nothing
+        cov = np.atleast_2d(np.cov(window.to_numpy(dtype=float).T, ddof=1))
+        marginal = cov.sum(axis=1)
+        variance = float(marginal.sum())
+        # A perfect hedge leaves rounding noise, not a volatility to decompose.
+        if not variance > 1e-12 * float(np.trace(cov)):
+            return nothing
+        sigma = math.sqrt(variance)
+        usd = {
+            str(asset): float(value) / sigma
+            for asset, value in zip(window.columns, marginal, strict=True)
         }
-
-        if corr_report is None:
-            return empty
-
-        if total_avg_gross_notional <= 0 or len(assets) < 2:
-            return empty
-
-        try:
-            import numpy as np  # noqa: PLC0415
-
-            # Notional weights (sum to 1.0 across assets)
-            weights = np.array(
-                [
-                    avg_gross_notional_by_asset.get(a, 0.0) / total_avg_gross_notional
-                    for a in assets
-                ]
-            )
-
-            # Strategy P&L vols from CorrelationReport
-            vols = np.array(
-                [corr_report.realized_vol_by_asset.get(a, float("nan")) for a in assets]
-            )
-            # NaN vols -> 0 (asset treated as uncorrelated, zero contribution)
-            vols = np.where(np.isnan(vols), 0.0, vols)
-
-            # Covariance matrix: S_ij = corr_ij x vol_i x vol_j
-            n = len(assets)
-            cov = np.zeros((n, n))
-            for i, a in enumerate(assets):
-                for j, b in enumerate(assets):
-                    corr = corr_report.get_correlation(a, b)
-                    if math.isnan(corr):
-                        corr = 0.0
-                    cov[i, j] = corr * vols[i] * vols[j]
-
-            sigma_w = cov @ weights  # (Sw) vector
-            port_var = float(weights @ sigma_w)  # w^T S w
-
-            if port_var <= 0:
-                return empty
-
-            port_vol = math.sqrt(port_var)
-
-            # CTR_i = w_i x (Sw)_i / port_vol  ->  sum(CTR_i) = port_vol
-            # CTR_pct_i = CTR_i / port_vol      ->  sum(CTR_pct_i) = 1.0
-            ctr = weights * sigma_w / port_vol
-            ctr_pct = ctr / port_vol
-
-            return {
-                "contribution_to_vol": {a: float(ctr[i]) for i, a in enumerate(assets)},
-                "contribution_pct": {
-                    a: float(ctr_pct[i]) for i, a in enumerate(assets)
-                },
-            }
-
-        except Exception as exc:  # noqa: BLE001
-            self._logger.warning(
-                "RiskEngine: contribution-to-risk computation failed: %s", exc
-            )
-            return empty
+        pct = {asset: value / sigma for asset, value in usd.items()}
+        return usd, pct, sigma

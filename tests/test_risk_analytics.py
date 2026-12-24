@@ -21,6 +21,7 @@ from src.backtesting.multi_asset import MultiAssetRunner
 from src.core.config import Config
 from src.core.types import MultiAssetBacktestResult, RiskReport
 from src.data.loader import DataLoader
+from src.risk.historical_var import kupiec_test
 from src.risk.risk_engine import RiskEngine
 
 # ---------------------------------------------------------------------------
@@ -392,46 +393,38 @@ def test_var_nan_for_insufficient_data(config: Config) -> None:
 # ═══════════════════════════════════════════════════════════════════════════════
 
 
-def test_kupiec_exception_count_correct() -> None:
-    """exceptions_99 counts days where portfolio loss exceeded VaR99."""
-    import numpy as np
-
-    rng = np.random.default_rng(42)
-    pnl = pd.Series(
-        rng.normal(100, 500, 252),
-        index=pd.bdate_range("2024-01-02", periods=252, freq="B", tz="UTC"),
-    )
-    # VaR99 from clean series (positive magnitude) — matches engine: fixed VaR, then count
-    var_99 = abs(float(pnl.quantile(0.01)))
-    # Inject 5 large losses that exceed that VaR99
-    pnl.iloc[[10, 50, 100, 150, 200]] = -50_000.0
-
-    exceptions = int((pnl < -var_99).sum())
-    # With 5 forced losses of -50k we expect at least 5 exceptions
-    assert exceptions >= 5, f"Expected >= 5 exceptions, got {exceptions}"
-
-
-def test_kupiec_fields_populated_on_real_multi_result(
+def test_var_backtest_populated_on_real_multi_result(
     config: Config, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """RiskReport Kupiec fields are populated when n_backtesting_days >= 30."""
-    multi_result = _make_multi_result(config, monkeypatch, seeds=[1, 2])
-    engine = RiskEngine()
-    report = engine.compute(multi_result, lookback_days=252)
+    """A real run of 400 days gets a tested backtest at both levels.
 
-    assert isinstance(report.n_backtesting_days, int)
-    assert report.n_backtesting_days >= 0
-    assert isinstance(report.exceptions_99, int)
-    assert report.exceptions_99 >= 0
-    assert isinstance(report.exception_rate_99, float)
+    Fails when the report carries no backtest, or tests the VaR window itself
+    (n would be 252 and not 400 - 252).
+    """
+    multi_result = _make_multi_result(config, monkeypatch, n_bars=400, seeds=[1, 2])
+    report = RiskEngine().compute(multi_result, lookback_days=252)
+
+    backtest = report.var_backtest
+    assert backtest is not None
+    assert backtest.status == "ok"
+    assert backtest.window == 252
+    assert set(backtest.levels) == {"95", "99"}
+    for block in backtest.levels.values():
+        assert block.n == len(multi_result.portfolio_pnl_series) - 252
+        assert 0 <= block.exceptions <= block.n
+        assert math.isfinite(block.kupiec_p)
+        assert math.isfinite(block.cc_p)
+    assert set(report.asset_var_backtest) == {"gold", "silver"}
 
 
-def test_kupiec_lr_nan_for_zero_exceptions() -> None:
-    """Kupiec LR and p-value are NaN when x=0 (boundary — log(0) undefined)."""
-    engine = RiskEngine()
-    lr, pv = engine._kupiec_lr(x=0, N=252, confidence=0.99)
-    assert math.isnan(lr), f"LR must be NaN when x=0, got {lr}"
-    assert math.isnan(pv), f"p-value must be NaN when LR is NaN, got {pv}"
+def test_kupiec_is_finite_for_zero_exceptions() -> None:
+    """No exception in 252 days is a result, not a boundary without one.
+
+    Fails on a test that returns NaN for x = 0.
+    """
+    lr, pv = kupiec_test(exceptions=0, n=252, probability=0.01)
+    assert lr == pytest.approx(5.0653, abs=1e-4)
+    assert pv == pytest.approx(0.0244, abs=1e-4)
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -439,20 +432,23 @@ def test_kupiec_lr_nan_for_zero_exceptions() -> None:
 # ═══════════════════════════════════════════════════════════════════════════════
 
 
-def test_contribution_to_risk_returns_empty_without_corr_report(
+def test_contribution_to_risk_does_not_need_corr_report(
     config: Config, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """contribution fields are empty dicts when corr_report=None."""
-    multi_result = _make_multi_result(config, monkeypatch, seeds=[3, 4])
+    """Contributions come from the asset P&L, with or without a correlation report.
+
+    Fails when contributions are empty for corr_report=None.
+    """
+    multi_result = _make_multi_result(config, monkeypatch, n_bars=400, seeds=[3, 4])
     engine = RiskEngine()
     report = engine.compute(multi_result, lookback_days=252, corr_report=None)
 
-    assert (
-        report.asset_contribution_to_vol == {}
-    ), "asset_contribution_to_vol must be empty when corr_report=None"
-    assert (
-        report.asset_contribution_to_vol_pct == {}
-    ), "asset_contribution_to_vol_pct must be empty when corr_report=None"
+    assert report.ctr_method == "euler_covariance"
+    assert set(report.asset_contribution_to_vol_usd) == {"gold", "silver"}
+    assert sum(report.asset_contribution_to_vol_usd.values()) == pytest.approx(
+        report.portfolio_pnl_vol_usd, abs=1e-9
+    )
+    assert sum(report.asset_contribution_to_vol_pct.values()) == pytest.approx(1.0)
 
 
 def test_compute_correlation_and_risk_populates_contribution_to_vol(
