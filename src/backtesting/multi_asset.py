@@ -23,6 +23,7 @@ import pandas as pd
 from src.backtesting.engine import VectorizedBacktester
 from src.backtesting.run_record import build_run_record, gate_status_of
 from src.core.config import Config
+from src.core.returns import align_to_calendar
 from src.core.types import BacktestResult, MultiAssetBacktestResult
 from src.data.loader import DataLoader
 from src.research.pipeline import FeaturePipeline
@@ -318,8 +319,9 @@ class MultiAssetRunner:
 
         Alignment strategy: inner join on dates (intersection). Assets with
         different data start dates will produce a portfolio computed only over
-        the common date range. Missing trade dates (flat periods) produce
-        zero PnL and carry-forward equity.
+        the common date range. P&L an asset earns on a date the others do not
+        share is added to the next shared date (see align_to_calendar), so the
+        change in portfolio equity between shared dates equals its P&L.
 
         Args:
             asset_results: Dict of asset -> BacktestResult for all successful assets.
@@ -330,7 +332,6 @@ class MultiAssetRunner:
         equity_dict = {
             asset: result.equity_curve for asset, result in asset_results.items()
         }
-        pnl_dict = {asset: result.pnl_series for asset, result in asset_results.items()}
 
         equity_df = pd.DataFrame(equity_dict)
         equity_df = equity_df.dropna()
@@ -342,8 +343,13 @@ class MultiAssetRunner:
             )
             equity_df = pd.DataFrame(equity_dict).ffill().bfill()
 
-        pnl_df = pd.DataFrame(pnl_dict)
-        pnl_df = pnl_df.reindex(equity_df.index).fillna(0.0)
+        pnl_df = pd.DataFrame(
+            {
+                asset: align_to_calendar(result.pnl_series, equity_df.index)
+                for asset, result in asset_results.items()
+            },
+            index=equity_df.index,
+        )
 
         portfolio_equity = equity_df.sum(axis=1)
         portfolio_equity.name = "portfolio_equity"

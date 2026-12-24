@@ -27,6 +27,7 @@ from typing import TYPE_CHECKING
 import pandas as pd
 
 from src.core.provenance import as_json_fields, capture
+from src.core.returns import align_to_calendar
 from src.core.types import (
     BacktestResult,
     MultiAssetBacktestResult,
@@ -138,8 +139,8 @@ class PortfolioPerformanceEngine:
         # Absolute PnL per asset (always stable regardless of portfolio total PnL)
         absolute_pnl_by_asset = {
             asset: float(
-                bt_result.pnl_series.reindex(
-                    multi_result.portfolio_pnl_series.index, fill_value=0.0
+                align_to_calendar(
+                    bt_result.pnl_series, multi_result.portfolio_pnl_series.index
                 ).sum()
             )
             for asset, bt_result in multi_result.asset_results.items()
@@ -317,8 +318,8 @@ class PortfolioPerformanceEngine:
 
         contributions: dict[str, float] = {}
         for asset, bt_result in asset_results.items():
-            # Align to portfolio_pnl index (inner-join dates from aggregation)
-            aligned_pnl = bt_result.pnl_series.reindex(portfolio_pnl.index).fillna(0.0)
+            # Same placing on the portfolio dates as the aggregation itself
+            aligned_pnl = align_to_calendar(bt_result.pnl_series, portfolio_pnl.index)
             asset_total_pnl = float(aligned_pnl.sum())
             contributions[asset] = asset_total_pnl / total_pnl
 
