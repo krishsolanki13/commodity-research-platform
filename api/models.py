@@ -774,8 +774,8 @@ class ValidationLaunchRequest(BaseModel):
     asset: str
     strategy_name: str
     parameters: dict[str, object]
-    n_splits: int = 5
-    embargo_bars: int = 10
+    n_splits: int = Field(default=5, ge=2, le=20)
+    embargo_bars: int = Field(default=10, ge=0, le=63)
 
 
 class ValidationStatusResponse(BaseModel):

@@ -52,8 +52,12 @@ def walk_forward_split(
         List of TrainTestSplit objects ordered by fold_idx.
 
     Raises:
-        ValueError: If insufficient bars for the requested splits.
+        ValueError: If embargo_bars is negative, or if there are insufficient
+            bars for the requested splits.
     """
+    if embargo_bars < 0:
+        # A negative embargo would put test bars inside the training window.
+        raise ValueError(f"embargo_bars must be 0 or more, got {embargo_bars}")
     n = len(dates)
     # Reserve min_train_bars + embargo, then divide the remainder into n_splits
     # equal test windows (expanding train grows by test_size each fold).
