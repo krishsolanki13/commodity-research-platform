@@ -463,6 +463,27 @@ class PortfolioSummaryResponse(BaseModel):
     package_versions: dict[str, str] = Field(default_factory=dict)
 
 
+class VarBacktestLevelResponse(BaseModel):
+    n: int
+    exceptions: int
+    expected: float
+    kupiec_lr: float
+    kupiec_p: float
+    christoffersen_lr: float
+    christoffersen_p: float
+    cc_lr: float
+    cc_p: float
+    traffic_light: str | None = None  # green | yellow | red; 99% block only
+    traffic_light_exceptions: int | None = None
+
+
+class VarBacktestResponse(BaseModel):
+    status: str  # ok | not_applicable
+    reason: str | None = None
+    window: int
+    levels: dict[str, VarBacktestLevelResponse] = Field(default_factory=dict)
+
+
 class RiskReportResponse(BaseModel):
     run_id: str
     portfolio_var_95: float | None  # positive USD loss magnitude; None if < 20 obs
@@ -478,23 +499,35 @@ class RiskReportResponse(BaseModel):
     total_avg_gross_notional: float
     total_avg_net_notional: float
     portfolio_diversification_benefit: float | None
-    # sum(asset_var_99) / portfolio_var_99; None if portfolio_var_99 is None
+    # sum(asset VaR99) / VaR99 of the same assets' summed P&L
     lookback_days: int
     methodology: str = "historical_simulation"
     # Note: VaR is backward-looking (realized P&L history, not current positions × scenarios)
 
-    # EM4 — Kupiec VaR backtesting
-    n_backtesting_days: int = 0
-    exceptions_95: int = 0
-    exceptions_99: int = 0
-    exception_rate_95: float | None = None
-    exception_rate_99: float | None = None
-    kupiec_lr_99: float | None = None
-    kupiec_pvalue_99: float | None = None
+    # Basis of the figures. None on a run stored before these were recorded.
+    as_of_date: str | None = None
+    n_obs: int | None = None
 
-    # EM4 — Contribution to strategy volatility
-    asset_contribution_to_vol: dict[str, float] = Field(default_factory=dict)
+    # VaR and ES as fractions of capital and of average gross notional
+    portfolio_es_95_pct: float | None = None
+    portfolio_es_99_pct: float | None = None
+    avg_gross_notional_window: float | None = None
+    portfolio_var_95_pct_gross: float | None = None
+    portfolio_var_99_pct_gross: float | None = None
+    portfolio_es_95_pct_gross: float | None = None
+    portfolio_es_99_pct_gross: float | None = None
+    diversification_excluded: list[str] = Field(default_factory=list)
+
+    # Out-of-sample VaR backtest
+    var_backtest: VarBacktestResponse | None = None
+    asset_var_backtest: dict[str, VarBacktestResponse] = Field(default_factory=dict)
+
+    # Contribution to daily P&L volatility
+    asset_contribution_to_vol_usd: dict[str, float] = Field(default_factory=dict)
     asset_contribution_to_vol_pct: dict[str, float] = Field(default_factory=dict)
+    portfolio_pnl_vol_usd: float | None = None
+    ctr_method: str | None = None
+    ctr_excluded: list[str] = Field(default_factory=list)
 
 
 class RollingCorrSeries(BaseModel):

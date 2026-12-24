@@ -651,6 +651,53 @@ class PortfolioPerformanceReport:
 
 
 @dataclass
+class VarBacktestLevel:
+    """Backtest of one confidence level. See src.risk.historical_var."""
+
+    n: int
+    """Days tested, each against the VaR of the days before it."""
+
+    exceptions: int
+    """Days whose loss exceeded that VaR."""
+
+    expected: float
+    """n times 1 - confidence."""
+
+    kupiec_lr: float
+    kupiec_p: float
+    christoffersen_lr: float
+    christoffersen_p: float
+    cc_lr: float
+    """Conditional coverage: kupiec_lr + christoffersen_lr, 2 degrees of freedom."""
+
+    cc_p: float
+
+    traffic_light: str | None = None
+    """"green", "yellow" or "red" on the 99% block when at least 250 days were
+    tested; None otherwise."""
+
+    traffic_light_exceptions: int | None = None
+    """Exceptions in the last 250 tested days, the count behind traffic_light."""
+
+
+@dataclass
+class VarBacktest:
+    """Out-of-sample VaR backtest of one daily P&L series."""
+
+    status: str
+    """"ok" or "not_applicable"."""
+
+    reason: str | None
+    """Why there is nothing to report; None when status is "ok"."""
+
+    window: int
+    """Number of earlier days behind each day's VaR."""
+
+    levels: dict[str, VarBacktestLevel] = field(default_factory=dict)
+    """One block per confidence level, keyed "95" and "99"."""
+
+
+@dataclass
 class RiskReport:
     """Portfolio risk analytics from MultiAssetBacktestResult.
 
@@ -661,11 +708,12 @@ class RiskReport:
     A portfolio_var_99 of 5000.0 means: with 99% confidence, the daily
     portfolio loss will not exceed $5,000.
 
-    Methodology: historical simulation over the lookback_days window.
-    No distributional assumption — correct for fat-tailed commodity returns.
+    Methodology: historical simulation over the lookback_days window, with the
+    Weibull quantile of src.risk.historical_var. No distributional assumption.
 
-    VaR and ES are computed on the inner-join PnL series from
-    MultiAssetBacktestResult (the common date range across all assets).
+    VaR and ES are computed on the portfolio P&L of MultiAssetBacktestResult,
+    kept on the dates all assets share. P&L an asset earns on another date is in
+    the next shared date (src.core.returns.align_to_calendar).
 
     See Architecture Section 5 (Layer 6) and ADR-003.
     """
@@ -721,7 +769,7 @@ class RiskReport:
 
     asset_var_95: dict[str, float]
     """Per-asset historical VaR at 95% confidence (positive USD).
-    Computed from each asset's individual pnl_series over lookback_days.
+    Computed from each asset's P&L on the portfolio's dates over lookback_days.
     Does not account for cross-asset diversification effects."""
 
     asset_var_99: dict[str, float]
@@ -743,63 +791,85 @@ class RiskReport:
     total_avg_net_notional: float
     """Sum of avg_net_notional_by_asset across all assets (signed)."""
 
-    # ── Kupiec VaR Backtesting (EM4) ─────────────────────────────────────────
+    # -- Reporting basis --------------------------------------------------
 
-    n_backtesting_days: int = 0
-    """Number of trading days used in Kupiec backtesting.
-    Equal to len(portfolio_pnl_series.dropna().iloc[-lookback_days:]).
-    0 if backtesting could not be computed."""
+    as_of_date: datetime.date | None = None
+    """Date of the last portfolio P&L observation."""
 
-    exceptions_95: int = 0
-    """Days where portfolio loss exceeded VaR95 (count).
-    Expected at 5% confidence: ~5% of n_backtesting_days."""
+    n_obs: int = 0
+    """Observations in the VaR window."""
 
-    exceptions_99: int = 0
-    """Days where portfolio loss exceeded VaR99 (count).
-    Expected at 1% confidence: ~1% of n_backtesting_days."""
+    portfolio_es_95_pct: float = float("nan")
+    """portfolio_es_95 / initial_capital_total."""
 
-    exception_rate_95: float = 0.0
-    """Observed exception rate at 95% confidence: exceptions_95 / n_backtesting_days.
-    Should be approximately 0.05 for a well-calibrated VaR95."""
+    portfolio_es_99_pct: float = float("nan")
+    """portfolio_es_99 / initial_capital_total."""
 
-    exception_rate_99: float = 0.0
-    """Observed exception rate at 99% confidence: exceptions_99 / n_backtesting_days.
-    Should be approximately 0.01 for a well-calibrated VaR99."""
+    avg_gross_notional_window: float = float("nan")
+    """Mean, over the dates of the VaR window, of the sum of the assets'
+    absolute positions in USD. Flat days count. This is the denominator of the
+    four _gross figures."""
 
-    kupiec_lr_99: float = 0.0
-    """Kupiec (1995) likelihood ratio statistic at 99% confidence.
-    Approximately chi-squared(1) under H0 that VaR is correctly calibrated.
-    NaN if exception rate is 0 or 1 (boundary — LR undefined)."""
+    portfolio_var_95_pct_gross: float = float("nan")
+    portfolio_var_99_pct_gross: float = float("nan")
+    portfolio_es_95_pct_gross: float = float("nan")
+    portfolio_es_99_pct_gross: float = float("nan")
 
-    kupiec_pvalue_99: float = 1.0
-    """P-value for Kupiec test at 99% confidence.
-    Low p-value (<0.05) rejects null that VaR99 is correctly calibrated.
-    p-value = 1 - chi2_cdf(kupiec_lr_99, df=1).
-    NaN if LR is undefined."""
+    # -- Diversification --------------------------------------------------
 
-    # ── Contribution to Risk (EM4) ───────────────────────────────────────────
+    diversification_ratio: float | None = None
+    """Sum of asset VaR99 over the VaR99 of the same assets' summed P&L. None
+    on a report built without RiskEngine; see portfolio_diversification_benefit."""
 
-    asset_contribution_to_vol: dict[str, float] = field(default_factory=dict)
-    """Per-asset contribution to portfolio annualized strategy volatility.
-    CTR_i = w_i x (Sw)_i / sqrt(w^T S w)
-    where w = notional weights from avg_gross_notional_by_asset,
-    S = covariance matrix from CorrelationReport.
-    Values are in vol units (annualized). Sum ~ portfolio_vol.
-    Empty dict if CorrelationReport not provided to RiskEngine.compute()."""
+    diversification_excluded: list[str] = field(default_factory=list)
+    """Assets left out of both sides: no P&L in the window, or no VaR."""
+
+    # -- VaR backtest -----------------------------------------------------
+
+    var_backtest: VarBacktest | None = None
+    """Out-of-sample backtest of the portfolio VaR."""
+
+    asset_var_backtest: dict[str, VarBacktest] = field(default_factory=dict)
+    """The same for each asset; "not_applicable" when the last window holds
+    fewer than 20 days with P&L."""
+
+    # -- Contribution to risk ---------------------------------------------
+
+    asset_contribution_to_vol_usd: dict[str, float] = field(default_factory=dict)
+    """Euler contribution of each asset to the daily P&L volatility, in USD:
+    CTR_i = (cov 1)_i / sigma_p over the VaR window, ddof=1. The values sum to
+    sigma_p. An asset that hedges the others has a negative value."""
 
     asset_contribution_to_vol_pct: dict[str, float] = field(default_factory=dict)
-    """Per-asset contribution as fraction of total portfolio strategy vol.
-    CTR_pct_i = CTR_i / portfolio_vol. Values sum to approximately 1.0.
-    Empty dict if CorrelationReport not provided to RiskEngine.compute()."""
+    """CTR_i / sigma_p. The values sum to 1.0 and can be negative."""
+
+    portfolio_pnl_vol_usd: float = float("nan")
+    """sigma_p, the standard deviation of daily P&L in the VaR window, USD."""
+
+    ctr_method: str | None = None
+    """"euler_covariance" when RiskEngine filled the contributions."""
+
+    ctr_excluded: list[str] = field(default_factory=list)
+    """Assets with no P&L in the window, which have no contribution."""
+
+    @property
+    def asset_contribution_to_vol(self) -> dict[str, float]:
+        """Old name of asset_contribution_to_vol_usd, for reading only."""
+        return self.asset_contribution_to_vol_usd
 
     @property
     def portfolio_diversification_benefit(self) -> float:
         """Ratio of sum of per-asset VaR99 to portfolio VaR99.
 
+        RiskEngine stores the ratio in diversification_ratio. Without it, the
+        ratio is derived from asset_var_99 and portfolio_var_99.
+
         Values > 1.0 indicate diversification is reducing portfolio risk
         below what a naive sum of individual risks would suggest.
         NaN if portfolio_var_99 is zero or NaN.
         """
+        if self.diversification_ratio is not None:
+            return self.diversification_ratio
         if math.isnan(self.portfolio_var_99) or self.portfolio_var_99 == 0.0:
             return float("nan")
         sum_asset_var = sum(v for v in self.asset_var_99.values() if not math.isnan(v))

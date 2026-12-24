@@ -357,20 +357,17 @@ def compute_correlation_and_risk(
     multi_result: MultiAssetBacktestResult,
     lookback_days: int = 252,
 ) -> tuple[CorrelationReport, RiskReport]:
-    """Compute correlation, then risk with that report wired in.
+    """Compute the correlation report and the risk report of one result.
 
-    RiskEngine.compute() writes empty contribution-to-vol fields when
-    corr_report is omitted. Every portfolio persistence path — API,
-    dashboard, and ad-hoc canonical/reproduction scripts — must use this
-    helper (or pass corr_report explicitly) so CTR is populated.
+    Every portfolio persistence path (API, dashboard, research scripts) uses
+    this helper, so both reports describe the same result.
 
     Args:
         multi_result: MultiAssetBacktestResult from MultiAssetRunner.run().
         lookback_days: Historical-simulation window for VaR/ES.
 
     Returns:
-        (CorrelationReport, RiskReport) with contribution-to-vol filled
-        whenever the covariance decomposition is computable.
+        (CorrelationReport, RiskReport).
     """
     from src.risk.risk_engine import RiskEngine  # noqa: PLC0415
 

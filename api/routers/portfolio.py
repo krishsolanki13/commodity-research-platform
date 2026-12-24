@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import logging
 import traceback
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any, cast
 
@@ -525,23 +526,46 @@ def get_portfolio_summary(run_id: str) -> PortfolioSummaryResponse:
     )
 
 
+# Fields of RiskReportResponse that portfolio_risk.json and RiskReport name alike.
+_RISK_SCALARS = (
+    "portfolio_var_95",
+    "portfolio_var_99",
+    "portfolio_var_95_pct",
+    "portfolio_var_99_pct",
+    "portfolio_es_95",
+    "portfolio_es_99",
+    "portfolio_es_95_pct",
+    "portfolio_es_99_pct",
+    "avg_gross_notional_window",
+    "portfolio_var_95_pct_gross",
+    "portfolio_var_99_pct_gross",
+    "portfolio_es_95_pct_gross",
+    "portfolio_es_99_pct_gross",
+    "portfolio_pnl_vol_usd",
+)
+
+
 def _derive_diversification_benefit(
     asset_var_99: dict,
     portfolio_var_99: float | None,
 ) -> float | None:
-    """Replicate RiskReport.portfolio_diversification_benefit from stored values.
+    """Ratio for a run stored without one: sum of asset VaR99 over VaR99.
 
-    Defined as sum(asset_var_99.values()) / portfolio_var_99.
-    Returns None when portfolio_var_99 is None, zero, or NaN.
+    Assets stored without a VaR are left out. Returns None when
+    portfolio_var_99 is None or zero.
     """
     if not portfolio_var_99:
         return None
-    total = sum(asset_var_99.values())
+    total = sum(value for value in asset_var_99.values() if value is not None)
     return total / portfolio_var_99
 
 
 def _risk_from_disk(run_id: str) -> RiskReportResponse | None:
-    """Build RiskReportResponse from portfolio_risk.json if present."""
+    """Build RiskReportResponse from portfolio_risk.json if present.
+
+    A file written by an earlier version lacks the newer fields, which are then
+    null or empty. Fields it holds that no longer exist are ignored.
+    """
     # EM3 disk fallback — serves after server restart
     artifact_run_id = resolve_artifact_id(run_id)
     risk_path = RUNS_DIR / artifact_run_id / "portfolio_risk.json"
@@ -550,34 +574,34 @@ def _risk_from_disk(run_id: str) -> RiskReportResponse | None:
     import json as _json  # noqa: PLC0415
 
     d = _json.loads(risk_path.read_text(encoding="utf-8"))
+    stored_ratio = (
+        d["portfolio_diversification_benefit"]
+        if "portfolio_diversification_benefit" in d
+        else _derive_diversification_benefit(
+            d.get("asset_var_99", {}), d.get("portfolio_var_99")
+        )
+    )
+    scalars: dict[str, Any] = {name: d.get(name) for name in _RISK_SCALARS}
     return RiskReportResponse(
         run_id=run_id,
-        portfolio_var_95=d.get("portfolio_var_95"),
-        portfolio_var_99=d.get("portfolio_var_99"),
-        portfolio_var_95_pct=d.get("portfolio_var_95_pct"),
-        portfolio_var_99_pct=d.get("portfolio_var_99_pct"),
-        portfolio_es_95=d.get("portfolio_es_95"),
-        portfolio_es_99=d.get("portfolio_es_99"),
+        **scalars,
         asset_var_95=d.get("asset_var_95", {}),
         asset_var_99=d.get("asset_var_99", {}),
         avg_gross_notional_by_asset=d.get("avg_gross_notional_by_asset", {}),
         avg_net_notional_by_asset=d.get("avg_net_notional_by_asset", {}),
         total_avg_gross_notional=d.get("total_avg_gross_notional"),
         total_avg_net_notional=d.get("total_avg_net_notional"),
-        portfolio_diversification_benefit=_derive_diversification_benefit(
-            d.get("asset_var_99", {}), d.get("portfolio_var_99")
-        ),
+        portfolio_diversification_benefit=stored_ratio,
+        diversification_excluded=d.get("diversification_excluded", []),
         lookback_days=d.get("lookback_days", 252),
-        # EM4 — backward-compatible; pre-EM4 runs return 0/null/empty
-        n_backtesting_days=d.get("n_backtesting_days", 0),
-        exceptions_95=d.get("exceptions_95", 0),
-        exceptions_99=d.get("exceptions_99", 0),
-        exception_rate_95=d.get("exception_rate_95"),
-        exception_rate_99=d.get("exception_rate_99"),
-        kupiec_lr_99=d.get("kupiec_lr_99"),
-        kupiec_pvalue_99=d.get("kupiec_pvalue_99"),
-        asset_contribution_to_vol=d.get("asset_contribution_to_vol", {}),
+        as_of_date=d.get("as_of_date"),
+        n_obs=d.get("n_obs"),
+        var_backtest=d.get("var_backtest"),
+        asset_var_backtest=d.get("asset_var_backtest", {}),
+        asset_contribution_to_vol_usd=d.get("asset_contribution_to_vol_usd", {}),
         asset_contribution_to_vol_pct=d.get("asset_contribution_to_vol_pct", {}),
+        ctr_method=d.get("ctr_method"),
+        ctr_excluded=d.get("ctr_excluded", []),
     )
 
 
@@ -691,14 +715,16 @@ def get_portfolio_risk(run_id: str) -> RiskReportResponse:
         except (TypeError, ValueError):
             return None
 
+    scalars: dict[str, Any] = {
+        name: _safe(getattr(risk, name)) for name in _RISK_SCALARS
+    }
+    backtest: Any = None if risk.var_backtest is None else asdict(risk.var_backtest)
+    asset_backtests: dict[str, Any] = {
+        asset: asdict(result) for asset, result in risk.asset_var_backtest.items()
+    }
     return RiskReportResponse(
         run_id=run_id,
-        portfolio_var_95=_safe(risk.portfolio_var_95),
-        portfolio_var_99=_safe(risk.portfolio_var_99),
-        portfolio_var_95_pct=_safe(risk.portfolio_var_95_pct),
-        portfolio_var_99_pct=_safe(risk.portfolio_var_99_pct),
-        portfolio_es_95=_safe(risk.portfolio_es_95),
-        portfolio_es_99=_safe(risk.portfolio_es_99),
+        **scalars,
         asset_var_95={k: _safe(v) for k, v in risk.asset_var_95.items()},
         asset_var_99={k: _safe(v) for k, v in risk.asset_var_99.items()},
         avg_gross_notional_by_asset=risk.avg_gross_notional_by_asset,
@@ -706,18 +732,16 @@ def get_portfolio_risk(run_id: str) -> RiskReportResponse:
         total_avg_gross_notional=float(risk.total_avg_gross_notional),
         total_avg_net_notional=float(risk.total_avg_net_notional),
         portfolio_diversification_benefit=_safe(risk.portfolio_diversification_benefit),
-        lookback_days=252,
-        # EM4 — Kupiec VaR backtesting
-        n_backtesting_days=risk.n_backtesting_days,
-        exceptions_95=risk.exceptions_95,
-        exceptions_99=risk.exceptions_99,
-        exception_rate_95=_safe(risk.exception_rate_95),
-        exception_rate_99=_safe(risk.exception_rate_99),
-        kupiec_lr_99=_safe(risk.kupiec_lr_99),
-        kupiec_pvalue_99=_safe(risk.kupiec_pvalue_99),
-        # EM4 — Contribution to strategy volatility
-        asset_contribution_to_vol=risk.asset_contribution_to_vol,
+        diversification_excluded=risk.diversification_excluded,
+        lookback_days=risk.lookback_days,
+        as_of_date=None if risk.as_of_date is None else str(risk.as_of_date),
+        n_obs=risk.n_obs,
+        var_backtest=backtest,
+        asset_var_backtest=asset_backtests,
+        asset_contribution_to_vol_usd=risk.asset_contribution_to_vol_usd,
         asset_contribution_to_vol_pct=risk.asset_contribution_to_vol_pct,
+        ctr_method=risk.ctr_method,
+        ctr_excluded=risk.ctr_excluded,
     )
 
 

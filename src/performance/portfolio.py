@@ -21,12 +21,14 @@ from __future__ import annotations
 import json
 import logging
 import math
+from dataclasses import asdict
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pandas as pd
 
 from src.core.provenance import as_json_fields, capture
+from src.core.returns import align_to_calendar
 from src.core.types import (
     BacktestResult,
     MultiAssetBacktestResult,
@@ -138,8 +140,8 @@ class PortfolioPerformanceEngine:
         # Absolute PnL per asset (always stable regardless of portfolio total PnL)
         absolute_pnl_by_asset = {
             asset: float(
-                bt_result.pnl_series.reindex(
-                    multi_result.portfolio_pnl_series.index, fill_value=0.0
+                align_to_calendar(
+                    bt_result.pnl_series, multi_result.portfolio_pnl_series.index
                 ).sum()
             )
             for asset, bt_result in multi_result.asset_results.items()
@@ -317,8 +319,8 @@ class PortfolioPerformanceEngine:
 
         contributions: dict[str, float] = {}
         for asset, bt_result in asset_results.items():
-            # Align to portfolio_pnl index (inner-join dates from aggregation)
-            aligned_pnl = bt_result.pnl_series.reindex(portfolio_pnl.index).fillna(0.0)
+            # Same placing on the portfolio dates as the aggregation itself
+            aligned_pnl = align_to_calendar(bt_result.pnl_series, portfolio_pnl.index)
             asset_total_pnl = float(aligned_pnl.sum())
             contributions[asset] = asset_total_pnl / total_pnl
 
@@ -434,6 +436,8 @@ def save_risk_report(
     def _nan_safe(v: object) -> object:
         if isinstance(v, float) and math.isnan(v):
             return None
+        if isinstance(v, dict):
+            return {key: _nan_safe(item) for key, item in v.items()}
         return v
 
     data: dict = {
@@ -441,48 +445,51 @@ def save_risk_report(
         "run_id": risk_report.run_id,
         "assets": risk_report.assets,
         "computation_date": str(risk_report.computation_date),
-        "lookback_days": risk_report.lookback_days,
-        "initial_capital_total": risk_report.initial_capital_total,
-        "portfolio_var_95": _nan_safe(risk_report.portfolio_var_95),
-        "portfolio_var_99": _nan_safe(risk_report.portfolio_var_99),
-        "portfolio_var_95_pct": _nan_safe(risk_report.portfolio_var_95_pct),
-        "portfolio_var_99_pct": _nan_safe(risk_report.portfolio_var_99_pct),
-        "portfolio_es_95": _nan_safe(risk_report.portfolio_es_95),
-        "portfolio_es_99": _nan_safe(risk_report.portfolio_es_99),
-        "asset_var_95": {k: _nan_safe(v) for k, v in risk_report.asset_var_95.items()},
-        "asset_var_99": {k: _nan_safe(v) for k, v in risk_report.asset_var_99.items()},
-        "avg_gross_notional_by_asset": {
-            k: _nan_safe(v) for k, v in risk_report.avg_gross_notional_by_asset.items()
-        },
-        "avg_net_notional_by_asset": {
-            k: _nan_safe(v) for k, v in risk_report.avg_net_notional_by_asset.items()
-        },
-        "total_avg_gross_notional": _nan_safe(risk_report.total_avg_gross_notional),
-        "total_avg_net_notional": _nan_safe(risk_report.total_avg_net_notional),
-        # EM4 — Kupiec backtesting + contribution to strategy vol
-        "n_backtesting_days": risk_report.n_backtesting_days,
-        "exceptions_95": risk_report.exceptions_95,
-        "exceptions_99": risk_report.exceptions_99,
-        "exception_rate_95": _nan_safe(risk_report.exception_rate_95),
-        "exception_rate_99": _nan_safe(risk_report.exception_rate_99),
-        "kupiec_lr_99": _nan_safe(risk_report.kupiec_lr_99),
-        "kupiec_pvalue_99": _nan_safe(risk_report.kupiec_pvalue_99),
-        "asset_contribution_to_vol": {
-            k: _nan_safe(v) for k, v in risk_report.asset_contribution_to_vol.items()
-        },
-        "asset_contribution_to_vol_pct": {
-            k: _nan_safe(v)
-            for k, v in risk_report.asset_contribution_to_vol_pct.items()
-        },
+        "as_of_date": (
+            None if risk_report.as_of_date is None else str(risk_report.as_of_date)
+        ),
     }
-
-    if not risk_report.asset_contribution_to_vol_pct:
-        logging.getLogger(__name__).warning(
-            "save_risk_report: empty asset_contribution_to_vol_pct for run %s. "
-            "RiskEngine.compute() was likely called without corr_report. "
-            "Use src.analytics.correlation.compute_correlation_and_risk().",
-            risk_report.run_id,
-        )
+    for name in (
+        "lookback_days",
+        "n_obs",
+        "initial_capital_total",
+        "portfolio_var_95",
+        "portfolio_var_99",
+        "portfolio_var_95_pct",
+        "portfolio_var_99_pct",
+        "portfolio_es_95",
+        "portfolio_es_99",
+        "portfolio_es_95_pct",
+        "portfolio_es_99_pct",
+        "avg_gross_notional_window",
+        "portfolio_var_95_pct_gross",
+        "portfolio_var_99_pct_gross",
+        "portfolio_es_95_pct_gross",
+        "portfolio_es_99_pct_gross",
+        "asset_var_95",
+        "asset_var_99",
+        "avg_gross_notional_by_asset",
+        "avg_net_notional_by_asset",
+        "total_avg_gross_notional",
+        "total_avg_net_notional",
+        "portfolio_diversification_benefit",
+        "diversification_excluded",
+        "asset_contribution_to_vol_usd",
+        "asset_contribution_to_vol_pct",
+        "portfolio_pnl_vol_usd",
+        "ctr_method",
+        "ctr_excluded",
+    ):
+        data[name] = _nan_safe(getattr(risk_report, name))
+    data["var_backtest"] = (
+        None
+        if risk_report.var_backtest is None
+        else _nan_safe(asdict(risk_report.var_backtest))
+    )
+    data["asset_var_backtest"] = {
+        asset: _nan_safe(asdict(result))
+        for asset, result in risk_report.asset_var_backtest.items()
+    }
 
     out_path = run_dir / "portfolio_risk.json"
     out_path.write_text(_json.dumps(data, indent=2), encoding="utf-8")

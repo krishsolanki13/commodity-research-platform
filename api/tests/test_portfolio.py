@@ -79,16 +79,24 @@ def _make_mock_risk_report():
     report.total_avg_gross_notional = 600_000.0
     report.total_avg_net_notional = 300_000.0
     report.portfolio_diversification_benefit = 2.23
-    # EM4 — Kupiec / contribution defaults
-    report.n_backtesting_days = 0
-    report.exceptions_95 = 0
-    report.exceptions_99 = 0
-    report.exception_rate_95 = float("nan")
-    report.exception_rate_99 = float("nan")
-    report.kupiec_lr_99 = float("nan")
-    report.kupiec_pvalue_99 = float("nan")
-    report.asset_contribution_to_vol = {}
+    report.lookback_days = 252
+    report.as_of_date = None
+    report.n_obs = 252
+    report.portfolio_es_95_pct = 0.0092
+    report.portfolio_es_99_pct = 0.0165
+    report.avg_gross_notional_window = 500_000.0
+    report.portfolio_var_95_pct_gross = 0.064
+    report.portfolio_var_99_pct_gross = 0.089
+    report.portfolio_es_95_pct_gross = 0.11
+    report.portfolio_es_99_pct_gross = 0.198
+    report.diversification_excluded = []
+    report.var_backtest = None
+    report.asset_var_backtest = {}
+    report.asset_contribution_to_vol_usd = {}
     report.asset_contribution_to_vol_pct = {}
+    report.portfolio_pnl_vol_usd = float("nan")
+    report.ctr_method = "euler_covariance"
+    report.ctr_excluded = []
     return report
 
 
