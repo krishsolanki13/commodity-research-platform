@@ -79,6 +79,7 @@ def _validate(monkeypatch, registry=None):
         {"fast_period": 10, "slow_period": 50},
         n_splits=2,
         embargo_bars=10,
+        mode="fixed",
     )
     return cfg, report
 

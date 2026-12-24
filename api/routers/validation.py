@@ -199,7 +199,7 @@ def _save_validation_report(report: object, run_dir: Path) -> None:
                 "test_max_dd": _safe(fold.test_max_dd),
                 "train_n_trades": fold.train_n_trades,
                 "test_n_trades": fold.test_n_trades,
-                "overfitting_ratio": _safe(fold.overfitting_ratio),
+                "oos_is_sharpe_ratio": _safe(fold.oos_is_sharpe_ratio),
             }
         )
 
@@ -216,7 +216,7 @@ def _save_validation_report(report: object, run_dir: Path) -> None:
         "outsample_sharpe": _safe(report.outsample_sharpe),
         "insample_return": _safe(report.insample_return),
         "outsample_return": _safe(report.outsample_return),
-        "overfitting_ratio": _safe(report.overfitting_ratio),
+        "median_oos_is_sharpe_ratio": _safe(report.median_oos_is_sharpe_ratio),
         "sharpe_se": _safe(report.sharpe_se),
         "psr": _safe(report.psr),
         "n_trials": report.n_trials,
@@ -269,7 +269,7 @@ def _report_to_response(data: dict) -> ValidationReportResponse:
                 test_max_dd=f.get("test_max_dd"),
                 train_n_trades=f.get("train_n_trades", 0),
                 test_n_trades=f.get("test_n_trades", 0),
-                overfitting_ratio=f.get("overfitting_ratio"),
+                oos_is_sharpe_ratio=f.get("oos_is_sharpe_ratio"),
             )
         )
 
@@ -286,7 +286,7 @@ def _report_to_response(data: dict) -> ValidationReportResponse:
         outsample_sharpe=data.get("outsample_sharpe"),
         insample_return=data.get("insample_return"),
         outsample_return=data.get("outsample_return"),
-        overfitting_ratio=data.get("overfitting_ratio"),
+        median_oos_is_sharpe_ratio=data.get("median_oos_is_sharpe_ratio"),
         sharpe_se=data.get("sharpe_se"),
         psr=data.get("psr"),
         n_trials=data.get("n_trials", 1),

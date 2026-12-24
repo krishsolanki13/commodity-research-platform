@@ -207,6 +207,7 @@ def test_walk_forward_validator_produces_n_folds() -> None:
         parameters={"fast_period": 50, "slow_period": 200},
         n_splits=5,
         embargo_bars=10,
+        mode="fixed",
     )
 
     assert len(report.folds) == 5, f"Expected 5 folds, got {len(report.folds)}"
@@ -236,6 +237,7 @@ def test_walk_forward_validator_outsample_sharpe_is_mean_of_folds() -> None:
         parameters={"fast_period": 50, "slow_period": 200},
         n_splits=3,
         embargo_bars=5,
+        mode="fixed",
     )
 
     valid_folds = [f for f in report.folds if not math.isnan(f.test_sharpe)]

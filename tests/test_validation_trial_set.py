@@ -70,6 +70,7 @@ def test_validate_without_registry_reports_one_trial(
         parameters={"fast_period": 10, "slow_period": 50},
         n_splits=2,
         embargo_bars=10,
+        mode="fixed",
     )
 
     assert report.n_trials == 1
@@ -120,6 +121,7 @@ def test_validate_with_registry_fills_counts(
         parameters={"fast_period": 10, "slow_period": 50},
         n_splits=2,
         embargo_bars=10,
+        mode="fixed",
     )
 
     assert report.n_trials_distinct == 3
@@ -175,6 +177,7 @@ def test_walk_forward_builds_no_positions_itself(
         parameters={"fast_period": 10, "slow_period": 50},
         n_splits=2,
         embargo_bars=10,
+        mode="fixed",
     )
 
     assert counter["n"] == 1

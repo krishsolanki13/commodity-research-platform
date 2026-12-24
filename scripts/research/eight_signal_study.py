@@ -453,7 +453,7 @@ def _validate_winner(
                     "sr_benchmark": report.sr_benchmark,
                     "dsr": report.dsr,
                     "is_significant": report.is_significant,
-                    "overfitting_ratio": report.overfitting_ratio,
+                    "median_oos_is_sharpe_ratio": report.median_oos_is_sharpe_ratio,
                     "sharpe_se": report.sharpe_se,
                     "dsr_this_sweep_only": extra_dsr,
                     "is_significant_this_sweep_only": extra_sig,

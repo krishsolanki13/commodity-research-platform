@@ -133,7 +133,7 @@ def test_validation_report_json_includes_provenance(tmp_path: Path) -> None:
         outsample_sharpe=0.18,
         insample_return=0.15,
         outsample_return=0.05,
-        overfitting_ratio=0.43,
+        median_oos_is_sharpe_ratio=0.43,
         sharpe_se=0.1,
         psr=0.8,
         n_trials=10,

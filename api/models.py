@@ -811,7 +811,7 @@ class WalkForwardFoldResponse(BaseModel):
     test_max_dd: float | None
     train_n_trades: int
     test_n_trades: int
-    overfitting_ratio: float | None
+    oos_is_sharpe_ratio: float | None = None
 
 
 class ValidationReportResponse(BaseModel):
@@ -829,7 +829,7 @@ class ValidationReportResponse(BaseModel):
     outsample_sharpe: float | None
     insample_return: float | None
     outsample_return: float | None
-    overfitting_ratio: float | None
+    median_oos_is_sharpe_ratio: float | None = None
     sharpe_se: float | None  # Mertens (2002) standard error of the Sharpe
     psr: float | None
     n_trials: int  # trial count used for DSR; holds n_trials_unique

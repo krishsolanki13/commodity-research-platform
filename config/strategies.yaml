@@ -35,3 +35,33 @@ cot_positioning:
 
 eia_inventory:
   threshold: 1.0
+
+# Walk-forward optimisation grids. Each strategy lists its axes and each axis is
+# a list of partial parameter maps; the grid is their product. Parameters that
+# are not listed come from the request.
+wfo_grid:
+  ema_crossover:
+    - [{fast_period: 10}, {fast_period: 20}, {fast_period: 50}]
+    - [{slow_period: 100}, {slow_period: 150}, {slow_period: 200}]
+  momentum:
+    - [{lookback_period: 20}, {lookback_period: 60}, {lookback_period: 120}]
+    - [{entry_threshold: 0.25}, {entry_threshold: 0.5}, {entry_threshold: 1.0}]
+  donchian_breakout:
+    - [{channel_period: 20}, {channel_period: 55}, {channel_period: 100}]
+  rsi_reversion:
+    - [{period: 7}, {period: 14}, {period: 21}]
+    - - {oversold_threshold: 30, overbought_threshold: 70}
+      - {oversold_threshold: 25, overbought_threshold: 75}
+      - {oversold_threshold: 20, overbought_threshold: 80}
+  carry:
+    - [{n_contracts: 3}, {n_contracts: 4}]
+    - [{threshold: 0.0}, {threshold: 0.5}]
+  wti_brent_spread:
+    - [{lookback: 30}, {lookback: 63}, {lookback: 90}]
+    - [{threshold: 1.0}, {threshold: 1.5}, {threshold: 2.0}]
+  cot_positioning:
+    - - {upper_pct: 80.0, lower_pct: 20.0}
+      - {upper_pct: 85.0, lower_pct: 15.0}
+      - {upper_pct: 90.0, lower_pct: 10.0}
+  eia_inventory:
+    - [{threshold: 0.5}, {threshold: 1.0}, {threshold: 1.5}]

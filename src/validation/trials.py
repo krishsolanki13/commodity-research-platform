@@ -6,8 +6,9 @@ parameter name or a non-numeric value, and evaluates a trial set into
 distinct / unique / effective counts plus a hashed manifest. It reads the
 tracking store and the run folders, writes nothing and never touches the
 network. Stored values are judged by name and type and never by the catalog's
-ranges. The catalog types live here and this module does not import the public
-api package.
+ranges. Every point of a recorded walk-forward run counts as a configuration
+that was tried. The catalog types live here and this module does not import the
+public api package.
 """
 
 from __future__ import annotations
@@ -45,6 +46,10 @@ from src.validation.inference import (
 
 class TrialRegistryError(RuntimeError):
     """Raised when reading the tracking store fails for an unexpected reason."""
+
+
+WFO_KIND = "wfo"
+_WFO_POINT_PREFIX = "point_"
 
 
 # ── T-1 Catalog types ─────────────────────────────────────────────────────────
@@ -182,6 +187,20 @@ def _strategy_params(params: Mapping[str, Any]) -> dict[str, Any]:
     return result
 
 
+def _wfo_points(params: Mapping[str, Any]) -> list:
+    """Return the parameter mappings recorded by one walk-forward run."""
+    points: list = []
+    for name in sorted(params):
+        if not name.startswith(_WFO_POINT_PREFIX):
+            continue
+        try:
+            stored = json.loads(params[name])
+            points.append({key: _parse_param(value) for key, value in stored.items()})
+        except (ValueError, TypeError, AttributeError) as exc:
+            raise TrialRegistryError(f"unreadable walk-forward record: {name}") from exc
+    return points
+
+
 def _is_legacy(params: Mapping[str, Any]) -> bool:
     """True when params carry a non-zero, non-NaN numeric signal_threshold."""
     value = params.get("signal_threshold")
@@ -309,9 +328,39 @@ class TrialRegistry:
         self._runs_cache[experiment_name] = collected
         return collected
 
+    @property
+    def client(self) -> Any:
+        """The tracking client bound to this registry's store."""
+        return self._client
+
+    def experiment_name(self, asset: str) -> str:
+        """Name of the experiment that holds one asset's runs."""
+        return f"{self._prefix}_{asset}"
+
+    def wfo_grid_hashes(self, asset: str, strategy_name: str) -> set:
+        """Distinct grid hashes of the finished walk-forward runs, read afresh."""
+        name = self.experiment_name(asset)
+        self._runs_cache.pop(name, None)
+        hashes: set = set()
+        for run in self._runs_for_experiment(name):
+            if not _is_finished(run) or not _is_active(run):
+                continue
+            params = run.data.params
+            if _run_kind(run) != WFO_KIND:
+                continue
+            if params.get("strategy_name") != strategy_name:
+                continue
+            if params.get("grid_sha256"):
+                hashes.add(params["grid_sha256"])
+        return hashes
+
     def read(self, asset: str, strategy_name: str) -> RegistryRead:
-        """Read and group the finished runs for one (asset, strategy) pair."""
-        experiment_name = f"{self._prefix}_{asset}"
+        """Read and group the finished runs for one (asset, strategy) pair.
+
+        The points of recorded walk-forward runs are added to the
+        configurations. They are not runs: n_runs_raw does not count them.
+        """
+        experiment_name = self.experiment_name(asset)
         runs = self._runs_for_experiment(experiment_name)
 
         name_counts: dict[str, int] = {}
@@ -321,6 +370,7 @@ class TrialRegistry:
                 name_counts[rname] = name_counts.get(rname, 0) + 1
 
         groups: dict[str, dict[str, Any]] = {}
+        wfo_points: list = []
         n_runs_raw = 0
         n_runs_kind_excluded = 0
 
@@ -333,6 +383,8 @@ class TrialRegistry:
             kind = _run_kind(run)
             if kind is not None and kind not in ("backtest", "sweep"):
                 n_runs_kind_excluded += 1
+                if kind == WFO_KIND:
+                    wfo_points.extend(_wfo_points(params))
                 continue
 
             strat_params = _strategy_params(params)
@@ -349,6 +401,12 @@ class TrialRegistry:
             else:
                 group["n_runs"] += 1
                 group["run_name_list"].append(run_name)
+
+        for point in wfo_points:
+            groups.setdefault(
+                config_key(point),
+                {"params": point, "n_runs": 0, "run_name_list": []},
+            )
 
         catalog = self._catalog
         if catalog is not None and strategy_name not in catalog:
@@ -685,6 +743,30 @@ def _expand_legacy(
 # ── T-9 Backtest returns ─────────────────────────────────────────────────────────
 
 
+def position_signal(
+    asset: str,
+    strategy_name: str,
+    params: Mapping[str, Any],
+    ohlcv: pd.DataFrame,
+    config: Any,
+    threshold: Any = None,
+) -> tuple[str, pd.Series]:
+    """Return the signal name and position series of one configuration.
+
+    The series is the signal before the engine's one-bar lag.
+    """
+    indicators, signal_gen = build_pipeline_components(
+        strategy_name=strategy_name, parameters=dict(params), config=config
+    )
+    if indicators:
+        feature_frame = FeaturePipeline(indicators).compute(ohlcv, asset=asset)
+    else:
+        feature_frame = FeatureFrame(ohlcv, feature_specs=[], asset=asset)
+
+    raw_signal = signal_gen.generate(feature_frame)
+    return signal_gen.name, _positions_for(strategy_name, params, raw_signal, threshold)
+
+
 def backtest_returns(
     asset: str,
     strategy_name: str,
@@ -695,22 +777,15 @@ def backtest_returns(
     threshold: Any = None,
 ) -> tuple[pd.Series, pd.Series]:
     """Run one configuration and return its daily returns and position series."""
-    indicators, signal_gen = build_pipeline_components(
-        strategy_name=strategy_name, parameters=dict(params), config=config
+    signal_name, positions = position_signal(
+        asset, strategy_name, params, ohlcv, config, threshold
     )
-    if indicators:
-        feature_frame = FeaturePipeline(indicators).compute(ohlcv, asset=asset)
-    else:
-        feature_frame = FeatureFrame(ohlcv, feature_specs=[], asset=asset)
-
-    raw_signal = signal_gen.generate(feature_frame)
-    positions = _positions_for(strategy_name, params, raw_signal, threshold)
 
     if sizer is not None:
         backtester = VectorizedBacktester(
             asset=asset,
             strategy_name=strategy_name,
-            signal_name=signal_gen.name,
+            signal_name=signal_name,
             config=config,
             parameters=dict(params),
             sizer=sizer,
@@ -719,7 +794,7 @@ def backtest_returns(
         backtester = VectorizedBacktester(
             asset=asset,
             strategy_name=strategy_name,
-            signal_name=signal_gen.name,
+            signal_name=signal_name,
             config=config,
             parameters=dict(params),
         )
@@ -975,6 +1050,16 @@ def _manifest_hash(manifest: Mapping[str, Any]) -> str:
     return hashlib.sha256(payload.encode("utf-8")).hexdigest()
 
 
+def seal_manifest(manifest: Mapping[str, Any]) -> dict:
+    """Clean a manifest for JSON and stamp its self-hash."""
+    cleaned = _sanitize(dict(manifest))
+    if not isinstance(cleaned, dict):
+        raise TypeError("sanitized manifest must be a dict")
+    result: dict[str, Any] = cleaned
+    result["manifest_sha256"] = _manifest_hash(result)
+    return result
+
+
 def trial_costs(config: Any, asset: str) -> dict[str, float]:
     """Return the cost inputs the backtesting engine reads for one asset.
 
@@ -1138,12 +1223,7 @@ def build_trial_manifest(
         "dirty": dirty,
     }
 
-    cleaned = _sanitize(manifest)
-    if not isinstance(cleaned, dict):
-        raise TypeError("sanitized manifest must be a dict")
-    result: dict[str, Any] = cleaned
-    result["manifest_sha256"] = _manifest_hash(result)
-    return result
+    return seal_manifest(manifest)
 
 
 def write_trial_set(manifest: Mapping[str, Any], directory: Any) -> tuple[Path, str]:
