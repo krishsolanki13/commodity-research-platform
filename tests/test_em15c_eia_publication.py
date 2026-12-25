@@ -25,6 +25,7 @@ from src.data.release_calendar import (
     BASIS_RULE,
     BASIS_UNVERIFIED,
     BASIS_VERIFIED,
+    cot_release_table,
     eia_effective_date,
     eia_release,
     eia_release_table,
@@ -178,8 +179,48 @@ def test_the_rule_releases_and_becomes_effective_on_the_same_day() -> None:
     day = _date("2026-11-25")
     assert eia_effective_date(day) == day
     info = eia_release(_date("2026-11-20"))
-    assert info.basis == BASIS_RULE and info.verified is True
+    assert info.basis == BASIS_RULE and info.verified is False
     assert info.effective_date == info.release_date == day
+    # A holiday week: the rule date is a Thursday, effective one business day later.
+    moved = eia_release(_date("2026-11-06"))
+    assert moved.basis == BASIS_RULE and moved.verified is False
+    assert moved.release_date == _date("2026-11-12")
+    assert moved.effective_date == _date("2026-11-13")
+
+
+@pytest.mark.parametrize(
+    "period, release, effective",
+    [
+        ("2019-12-20", "2019-12-26", "2019-12-27"),
+        ("2019-12-27", "2020-01-02", "2020-01-03"),
+        ("2024-12-20", "2024-12-26", "2024-12-27"),
+    ],
+)
+def test_a_holiday_moved_release_is_effective_a_business_day_later(
+    period: str, release: str, effective: str
+) -> None:
+    """Failing input: the week ended 2019-12-20 with an effective date of 26 Dec.
+
+    That report was published on Friday 27 Dec 2019, so 26 Dec is look-ahead.
+    """
+    info = eia_release(_date(period))
+    assert info.basis == BASIS_RULE
+    assert info.release_date == _date(release)
+    assert info.effective_date == _date(effective)
+
+
+def test_no_rule_row_is_verified_and_effective_dates_never_go_back() -> None:
+    """Failing input: any rule row of 2010 to 2026 with a verified flag of True."""
+    eia = eia_release_table(_fridays("2010-01-01", "2026-11-27"))
+    tuesdays = pd.date_range("2010-01-05", "2026-12-01", freq="W-TUE")
+    cot = cot_release_table(tuesdays)
+    for table in (eia, cot):
+        rule = table[table["release_basis"] == BASIS_RULE]
+        assert len(rule) > 800
+        assert not rule["release_verified"].any()
+        assert table["effective_date"].is_monotonic_increasing
+        verified = table[table["release_basis"] == BASIS_VERIFIED]
+        assert len(verified) > 0 and verified["release_verified"].all()
 
 
 def test_dates_are_ordered_for_every_period() -> None:

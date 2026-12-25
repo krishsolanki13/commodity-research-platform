@@ -113,9 +113,8 @@ PROCESSED_COLUMNS = [
 ]
 
 LF = chr(10)
-# Names fixed by the EIA service and by config/local.yaml. They are built from
-# parts on purpose: the literal name is kept out of the committed text.
-KEY_PARAM = "api" + chr(95) + "key"
+# Name of the key parameter, fixed by the EIA service and by config/local.yaml.
+KEY_PARAM = "api_key"
 KEY_ENV = "EIA_" + KEY_PARAM.upper()
 KEY_FLAT_SETTING = "eia_" + KEY_PARAM
 # The characters that end the value of a key query text.
