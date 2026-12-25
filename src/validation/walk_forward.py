@@ -346,6 +346,8 @@ class WalkForwardValidator:
         ).dsr
         dsr_method = headline.method
 
+        n_folds_valid = sum(1 for f in folds if f.valid)
+
         # Unique run identifier
         validation_run_id = time_stamped_id("validation", asset, strategy_name)
 
@@ -390,7 +392,8 @@ class WalkForwardValidator:
             n_trials=trial_set.n_trials_unique,
             sr_benchmark=headline.sr_benchmark,
             dsr=headline.dsr,
-            is_significant=headline.dsr >= DSR_THRESHOLD,
+            # Without a valid fold nothing was tested out of sample
+            is_significant=bool(n_folds_valid > 0 and headline.dsr >= DSR_THRESHOLD),
             dsr_threshold=DSR_THRESHOLD,
             git_sha=_prov["git_sha"],
             dirty_flag=_prov["dirty_flag"],
@@ -410,7 +413,7 @@ class WalkForwardValidator:
             status="ok",
             returns_basis="in_sample",
             n_folds_requested=n_splits,
-            n_folds_valid=sum(1 for f in folds if f.valid),
+            n_folds_valid=n_folds_valid,
         )
 
     @staticmethod
@@ -666,6 +669,7 @@ class WalkForwardValidator:
             dirty=_prov["dirty_flag"],
         )
 
+        n_folds_valid = sum(1 for f in folds if f.valid)
         train = [f.train_sharpe for f in folds if f.chosen_parameters is not None]
         chosen = [c.chosen for c in choices if c.chosen is not None]
         return ValidationReport(
@@ -687,7 +691,7 @@ class WalkForwardValidator:
             n_trials=n_configs,
             sr_benchmark=benchmark,
             dsr=dsr,
-            is_significant=bool(dsr >= DSR_THRESHOLD),
+            is_significant=bool(n_folds_valid > 0 and dsr >= DSR_THRESHOLD),
             dsr_threshold=DSR_THRESHOLD,
             git_sha=_prov["git_sha"],
             dirty_flag=_prov["dirty_flag"],
@@ -712,7 +716,7 @@ class WalkForwardValidator:
             outsample_max_drawdown=max_dd,
             oos_series=series,
             n_folds_requested=n_splits,
-            n_folds_valid=sum(1 for f in folds if f.valid),
+            n_folds_valid=n_folds_valid,
         )
 
     @staticmethod

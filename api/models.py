@@ -109,6 +109,7 @@ class ParamSpec(BaseModel):
     max: float | None = None
     description: str
     unit: str | None = None  # e.g. "bars", "%", "USD"
+    choices: list[str] | None = None  # every accepted value of a text parameter
 
 
 class IndicatorMeta(BaseModel):

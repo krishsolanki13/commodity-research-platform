@@ -44,11 +44,24 @@ from api.models import (
     FuturesCurveResponse,
     TermStructureSnapshotSummary,
 )
+from src.data.expiry_calendar import FIRST_YEAR, LAST_YEAR, CalendarRangeError
 
 if TYPE_CHECKING:
     from src.data.loader import DataLoader
 
 router = APIRouter(prefix="/api/curves", tags=["commodity-intelligence"])
+
+
+def _require_calendar_date(day: date, name: str) -> None:
+    """Answer 422 for a date whose expiries the holiday rules do not cover."""
+    if not FIRST_YEAR <= day.year <= LAST_YEAR:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"{name} {day} is outside the years covered by the expiry "
+                f"calendar ({FIRST_YEAR} to {LAST_YEAR})"
+            ),
+        )
 
 
 @router.get("/available", response_model=CurveAvailableResponse)
@@ -120,6 +133,7 @@ async def get_curve_snapshot(
                 detail=f"Invalid observation_date format: {exc}. "
                 f"Expected ISO date, e.g. 2025-01-01.",
             ) from exc
+        _require_calendar_date(obs_date, "observation_date")
     else:
         obs_date = valid_dates[-1] if valid_dates else date.today()
 
@@ -129,6 +143,8 @@ async def get_curve_snapshot(
             observation_date=obs_date,
             n_contracts=n_contracts,
         )
+    except CalendarRangeError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except Exception as exc:
@@ -232,6 +248,8 @@ async def get_curve_history(
             status_code=422,
             detail="from_date must be strictly before to_date",
         )
+    _require_calendar_date(start, "from_date")
+    _require_calendar_date(end, "to_date")
 
     builder = FuturesCurveBuilder(Config.load())
     available = builder.available_assets()
@@ -280,6 +298,8 @@ async def get_curve_history(
             dates=sample_dates,
             n_contracts=n_contracts,
         )
+    except CalendarRangeError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(
             status_code=500,

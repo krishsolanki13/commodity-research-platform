@@ -302,6 +302,28 @@ class RegimeAttributionEngine:
             package_versions=_prov["package_versions"],
         )
 
+    @staticmethod
+    def _dominant_regime(
+        per_asset: dict[str, RegimeAttributionReport], order: list[str]
+    ) -> str:
+        """The coverage key with the largest mean share of days over the assets.
+
+        The days without a valid chain count as their own key, so a portfolio
+        whose regimes are mostly unknown says so. An asset without contract data
+        has no valid chain on any of its days. A tie goes to the first key in
+        ``order``. Empty when no asset has a day.
+        """
+        shares: list[dict[str, float]] = []
+        for report in per_asset.values():
+            if report.regime_coverage:
+                shares.append(report.regime_coverage)
+            elif report.total_days_in_run > 0:
+                shares.append({INSUFFICIENT: 1.0})
+        if not shares:
+            return ""
+        totals = {key: sum(share.get(key, 0.0) for share in shares) for key in order}
+        return max(order, key=lambda key: totals[key])
+
     def _get_regime_values(self) -> list[str]:
         """Return the canonical set of regime strings.
 
@@ -460,9 +482,13 @@ class RegimeAttributionEngine:
         total_pnl = sum(abs(v) for v in per_asset_pnl.values()) or 1.0
         weights = {a: abs(v) / total_pnl for a, v in per_asset_pnl.items()}
 
-        all_regimes: set[str] = set()
-        for report in per_asset.values():
-            all_regimes.update(report.regime_metrics.keys())
+        # A fixed order, so that a tie never depends on the order of a set
+        order = self._get_regime_values()
+        all_regimes = [
+            regime
+            for regime in order
+            if any(regime in report.regime_metrics for report in per_asset.values())
+        ]
 
         portfolio_metrics: dict[str, RegimeMetrics] = {}
         for regime in all_regimes:
@@ -514,7 +540,7 @@ class RegimeAttributionEngine:
                 win_rate=float("nan"),  # not meaningful at portfolio level
             )
 
-        dominant = max(portfolio_metrics, key=lambda r: portfolio_metrics[r].coverage)
+        dominant = self._dominant_regime(per_asset, [*order, INSUFFICIENT])
 
         return PortfolioRegimeAttributionReport(
             portfolio_run_id=portfolio_run_id,

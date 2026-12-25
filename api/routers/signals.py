@@ -273,6 +273,7 @@ def _load_strategy_catalog() -> list[StrategyMeta]:
                         "ADF on the 1:1 spread (known cointegrating vector): "
                         "expanding or none"
                     ),
+                    choices=["expanding", "none"],
                 ),
                 ParamSpec(
                     name="gate_alpha",

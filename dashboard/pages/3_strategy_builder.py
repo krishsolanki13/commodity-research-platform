@@ -18,7 +18,6 @@ import streamlit as st
 from dashboard.components._theme import inject_global_css, render_kpi_row
 from src.backtesting.engine import VectorizedBacktester
 from src.backtesting.pipeline_builder import build_pipeline_components
-from src.backtesting.run_manager import RunManager
 from src.core.config import Config
 from src.core.types import BacktestResult, PerformanceReport
 from src.data.loader import DataLoader
@@ -70,7 +69,10 @@ def _run_full_pipeline(
         Step 6: Run backtest                      (Layer 3)
         Step 7: Attach signal evaluation          (orchestration)
         Step 8: Compute performance               (Layer 4)
-        Step 9: Persist artifacts                 (Layer 3)
+
+    Nothing is saved: the result lives in the session for pages 4 and 5. A run
+    that should be kept is launched through the API, which records the inputs,
+    the entry rule and the evaluation with it.
     """
     ohlcv = DataLoader(config).load(asset)
     indicators, signal_gen = build_pipeline_components(
@@ -101,10 +103,6 @@ def _run_full_pipeline(
     result.signal_evaluation = signal_evaluation
 
     report = PerformanceEngine().compute(result)
-    manager = RunManager(config)
-    manager.save(result)
-    manager.save_metrics(result.run_id, report)
-
     return result, report
 
 
@@ -112,7 +110,8 @@ def _run_full_pipeline(
 st.title("Strategy Builder")
 st.caption(
     "Runs the complete pipeline: Data → Features → Signal (IC evaluation) → "
-    "Backtest → Performance Attribution. Results are stored and visible on pages 4 and 5."
+    "Backtest \u2192 Performance Attribution. Results are kept for this session and visible "
+    "on pages 4 and 5; they are not saved as runs."
 )
 
 config = _get_config()
@@ -230,7 +229,7 @@ if run_button:
             st.error(f"Pipeline failed: {type(exc).__name__}: {exc}")
             st.stop()
 
-    st.success(f"Run complete — ID: `{result.run_id}`")
+    st.success("Run complete. The result is kept for this session and is not saved.")
 
     ic_val = (
         result.signal_evaluation.ic if result.signal_evaluation is not None else None

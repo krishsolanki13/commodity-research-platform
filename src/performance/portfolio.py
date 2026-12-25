@@ -35,6 +35,7 @@ from src.core.types import (
     PerformanceReport,
     PortfolioPerformanceReport,
 )
+from src.performance.metrics import _sortino
 from src.performance.report import PerformanceEngine
 
 if TYPE_CHECKING:
@@ -261,14 +262,8 @@ class PortfolioPerformanceEngine:
         else:
             sharpe = float("nan")
 
-        # Sortino ratio: downside deviation over all observations, MAR = 0
-        shortfall = daily_returns.clip(upper=0.0)
-        downside_dev = math.sqrt(float((shortfall**2).mean()))
-        sortino = (
-            (daily_mean / downside_dev) * math.sqrt(252)
-            if downside_dev > 0
-            else float("nan")
-        )
+        # Sortino ratio: the single-run definition (0.0 without any downside)
+        sortino = _sortino(daily_returns)
 
         # Max drawdown (peak-to-trough / peak)
         running_peak = portfolio_equity.cummax()

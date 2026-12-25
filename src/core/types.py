@@ -1167,6 +1167,12 @@ class RegimeAttributionReport:
 
 @dataclass
 class PortfolioRegimeAttributionReport:
+    """Regime-conditional attribution of a portfolio run.
+
+    dominant_regime: coverage key with the largest mean share of days over the
+                    assets, 'insufficient' (no valid chain) included.
+    """
+
     portfolio_run_id: str
     n_assets_computed: int
     assets_computed: list[str] = field(default_factory=list)

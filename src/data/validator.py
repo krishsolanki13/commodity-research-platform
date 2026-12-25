@@ -14,6 +14,8 @@ from datetime import date
 
 import pandas as pd
 
+from src.core.returns import price_return
+
 
 class DataValidationError(Exception):
     """Raised when OHLCV data fails structural consistency validation.
@@ -301,7 +303,8 @@ class OHLCVValidator:
 
         if "close" in df.columns and len(df) > 1:
             close = pd.to_numeric(df["close"], errors="coerce")
-            returns = close.pct_change().abs()
+            # A missing close keeps the last one: a move across a gap is flagged
+            returns = price_return(close.ffill()).abs()
             extreme_mask = returns > self.EXTREME_RETURN_THRESHOLD
             labels = (
                 df[date_col].astype(str)

@@ -15,6 +15,7 @@ from api.models import (
     UniverseResponse,
     df_to_columnar,
 )
+from src.core.returns import price_return
 
 router = APIRouter(prefix="/api/assets", tags=["assets"])
 
@@ -92,7 +93,10 @@ def _compute_summary(asset: str, ohlcv: pd.DataFrame) -> AssetSummaryResponse:
         "ok" if flagged_anomalies == 0 else "warn"
     )
 
-    vol_slice = close.pct_change().iloc[-63:]
+    # A missing close keeps the last one, so a move across a gap is still seen.
+    held = close.ffill()
+    daily = price_return(held)
+    vol_slice = daily.iloc[-63:]
     realized_vol = (
         float(vol_slice.std() * (252**0.5)) if len(vol_slice.dropna()) > 1 else None
     )
@@ -101,9 +105,9 @@ def _compute_summary(asset: str, ohlcv: pd.DataFrame) -> AssetSummaryResponse:
         name=asset,
         last_price=float(close.iloc[-1]),
         last_date=ohlcv.index[-1].date().isoformat(),
-        return_1d=_safe_float(close.pct_change().iloc[-1]),
-        return_1w=_safe_float(close.pct_change(5).iloc[-1]),
-        return_1m=_safe_float(close.pct_change(21).iloc[-1]),
+        return_1d=_safe_float(daily.iloc[-1]),
+        return_1w=_safe_float(price_return(held, 5).iloc[-1]),
+        return_1m=_safe_float(price_return(held, 21).iloc[-1]),
         realized_vol_63d=_safe_float(realized_vol),
         avg_volume_20d=_safe_float(ohlcv["volume"].iloc[-20:].mean()),
         bar_count=len(ohlcv),
