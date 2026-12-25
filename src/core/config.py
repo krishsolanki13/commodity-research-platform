@@ -3,14 +3,27 @@
 Reads and validates config.yaml, assets.yaml, and strategies.yaml from the
 config/ directory. Raises ConfigError on any missing required key.
 See Architecture Section 14 for the configuration reference.
+
+The environment variable CRP_DATA_ROOT names a folder that takes the place of the
+repository's data folder, for example a disposable copy of it. Every entry of
+paths, the log file and a file: tracking URI then lie below that folder:
+data/runs/ becomes <root>/runs/ and logs/ becomes <root>/logs/. Without the
+variable every path is the one in config.yaml. The variable is read when a Config
+is loaded, and the API reads some paths when it is imported, so it has to be set
+before the process starts.
 """
 
 from __future__ import annotations
 
+import os
 import pathlib
 from typing import Any
 
 import yaml
+
+DATA_ROOT_VARIABLE = "CRP_DATA_ROOT"
+_DATA_FOLDER = "data"
+_FILE_SCHEME = "file:"
 
 
 class ConfigError(Exception):
@@ -19,6 +32,38 @@ class ConfigError(Exception):
     The error message identifies the failing key path, for example:
         "Missing required key: paths.raw_data in config.yaml"
     """
+
+
+def _below_root(value: str, root: pathlib.Path) -> pathlib.Path:
+    """Return a configured path below the data root.
+
+    Raises:
+        ConfigError: If the path is absolute or leaves the folder, because it
+            could then point at the real data.
+    """
+    path = pathlib.Path(value)
+    if path.drive or path.root or ".." in path.parts:
+        raise ConfigError(
+            f"{value} cannot be placed below {DATA_ROOT_VARIABLE}; "
+            "a relative path without '..' is required"
+        )
+    parts = path.parts[1:] if path.parts[:1] == (_DATA_FOLDER,) else path.parts
+    return root.joinpath(*parts)
+
+
+def _apply_data_root(raw_config: dict[str, Any], root: pathlib.Path) -> None:
+    """Move every stored path of the parsed config.yaml below the data root."""
+    raw_config["paths"] = {
+        name: f"{_below_root(value, root)}{os.sep}"
+        for name, value in raw_config["paths"].items()
+    }
+    logging_section = raw_config["logging"]
+    logging_section["file"] = str(_below_root(logging_section["file"], root))
+    mlflow_section = raw_config.get("mlflow") or {}
+    uri = str(mlflow_section.get("tracking_uri", ""))
+    if uri.startswith(_FILE_SCHEME):
+        store = _below_root(uri.removeprefix(_FILE_SCHEME), root)
+        mlflow_section["tracking_uri"] = store.as_uri()
 
 
 class Config:
@@ -152,6 +197,10 @@ class Config:
                     f"Missing required strategy: {strategy} in strategies.yaml"
                 )
 
+        data_root = os.environ.get(DATA_ROOT_VARIABLE)
+        if data_root:
+            _apply_data_root(raw_config, pathlib.Path(data_root).resolve())
+
         return cls(
             paths=raw_config["paths"],
             logging=raw_config["logging"],
@@ -165,8 +214,16 @@ class Config:
 
     @property
     def mlflow_tracking_uri(self) -> str:
-        """MLflow tracking server URI. Default: local filesystem."""
-        uri = self._config.get("mlflow", {}).get("tracking_uri", "file:./data/mlruns")
+        """MLflow tracking server URI.
+
+        Raises:
+            ConfigError: If config.yaml has no mlflow.tracking_uri.
+        """
+        uri = self._config.get("mlflow", {}).get("tracking_uri")
+        if not uri:
+            raise ConfigError(
+                "Missing required key: mlflow.tracking_uri in config.yaml"
+            )
         return str(uri)
 
     @property

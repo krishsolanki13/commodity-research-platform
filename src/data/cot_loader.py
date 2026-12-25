@@ -22,6 +22,8 @@ from pathlib import Path
 
 import pandas as pd
 
+from src.core.config import Config
+
 logger = logging.getLogger(__name__)
 
 # CFTC contract market code per platform asset identifier. The code is stable
@@ -47,7 +49,15 @@ COT_MARKET_MAP: dict[str, str] = {
     "brent": "BRENT LAST DAY - NEW YORK MERCANTILE EXCHANGE",
 }
 
-_COT_DIR = Path("data/processed/cot")
+# None is the cot folder below the configured processed data.
+_COT_DIR: Path | None = None
+
+
+def _cot_dir() -> Path:
+    """Return the folder of the processed files."""
+    if _COT_DIR is not None:
+        return _COT_DIR
+    return Path(Config.load().paths["processed_data"]) / "cot"
 
 
 class COTDataLoader:
@@ -71,7 +81,7 @@ class COTDataLoader:
             effective_date, release_verified, release_basis, contract_code and
             market_name. Empty DataFrame if no COT data for the asset.
         """
-        parquet_path = _COT_DIR / f"{asset}.parquet"
+        parquet_path = _cot_dir() / f"{asset}.parquet"
         if not parquet_path.exists():
             logger.warning(
                 "COTDataLoader: no COT data for '%s' at %s. "
@@ -87,6 +97,7 @@ class COTDataLoader:
 
     def available_assets(self) -> list[str]:
         """Return list of assets that have COT Parquet files on disk."""
-        if not _COT_DIR.exists():
+        folder = _cot_dir()
+        if not folder.exists():
             return []
-        return [f.stem for f in _COT_DIR.glob("*.parquet")]
+        return [f.stem for f in folder.glob("*.parquet")]

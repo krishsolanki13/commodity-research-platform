@@ -16,7 +16,6 @@ from __future__ import annotations
 import hashlib
 import json
 import math
-import os
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -24,11 +23,10 @@ from typing import Any, NamedTuple
 
 import numpy as np
 import pandas as pd
-from mlflow.entities import ViewType
-from mlflow.tracking import MlflowClient
 
 from src.backtesting.engine import VectorizedBacktester
 from src.backtesting.pipeline_builder import build_pipeline_components
+from src.core.tracking import active_runs_only, tracking_client
 from src.research.feature_frame import FeatureFrame
 from src.research.pipeline import FeaturePipeline
 from src.signal.entry_rules import (
@@ -244,12 +242,6 @@ def _validate_config(
     return None
 
 
-def _is_file_store_error(exc: Exception) -> bool:
-    """Heuristic: does this construction error refer to the file-backed store."""
-    text = str(exc).lower()
-    return "file store" in text or "mlflow_allow_file_store" in text or "file:" in text
-
-
 # ── T-4 / T-5 Registry ─────────────────────────────────────────────────────────
 
 
@@ -276,24 +268,14 @@ class TrialRegistry:
         self._uri = (
             tracking_uri if tracking_uri is not None else config.mlflow_tracking_uri
         )
-        self.deviations: list[str] = []
         self._runs_cache: dict[str, list] = {}
         self._client = self._build_client(self._uri)
 
     def _build_client(self, uri: str) -> Any:
-        """Build the tracking client, retrying once on a file-store error."""
+        """Build the tracking client for one store."""
         if self._client_factory is not None:
             return self._client_factory(uri)
-        try:
-            return MlflowClient(tracking_uri=uri)
-        except Exception as exc:
-            if str(uri).startswith("file:") and _is_file_store_error(exc):
-                os.environ.setdefault("MLFLOW_ALLOW_FILE_STORE", "true")
-                self.deviations.append(
-                    "set MLFLOW_ALLOW_FILE_STORE default then rebuilt client"
-                )
-                return MlflowClient(tracking_uri=uri)
-            raise
+        return tracking_client(uri)
 
     def _runs_for_experiment(self, experiment_name: str) -> list:
         """Return every active run for an experiment, paging the store once."""
@@ -313,7 +295,7 @@ class TrialRegistry:
             while True:
                 results = client.search_runs(
                     [experiment_id],
-                    run_view_type=ViewType.ACTIVE_ONLY,
+                    run_view_type=active_runs_only(),
                     max_results=1000,
                     page_token=page_token,
                 )

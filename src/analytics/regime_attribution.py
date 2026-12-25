@@ -414,7 +414,8 @@ class RegimeAttributionEngine:
         )
 
         _prov = capture()
-        summary_path = _Path("data/runs") / portfolio_run_id / "portfolio_summary.json"
+        runs_dir = _Path(self._config.paths["runs"])  # type: ignore[attr-defined]
+        summary_path = runs_dir / portfolio_run_id / "portfolio_summary.json"
         if not summary_path.exists():
             raise ValueError(
                 f"Portfolio summary not found for '{portfolio_run_id}'. "

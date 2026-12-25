@@ -21,13 +21,23 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
+from src.core.config import Config
+
 logger = logging.getLogger(__name__)
 
-_DEFAULT_RUNS_DIR = Path("data/runs")
+# None is the configured run folder.
+_DEFAULT_RUNS_DIR: Path | None = None
+
+
+def _default_runs_dir() -> Path:
+    """Return the run folder that is used when a caller names none."""
+    if _DEFAULT_RUNS_DIR is not None:
+        return _DEFAULT_RUNS_DIR
+    return Path(Config.load().paths["runs"])
 
 
 def _index_path(runs_dir: Path | None = None) -> Path:
-    return (runs_dir if runs_dir is not None else _DEFAULT_RUNS_DIR) / "index.db"
+    return (runs_dir if runs_dir is not None else _default_runs_dir()) / "index.db"
 
 
 @contextmanager
@@ -274,7 +284,7 @@ def backfill_from_disk(runs_dir: Path | None = None) -> int:
     Returns number of runs indexed.
     """
     if runs_dir is None:
-        runs_dir = _DEFAULT_RUNS_DIR
+        runs_dir = _default_runs_dir()
 
     ensure_schema(runs_dir)
     count = 0

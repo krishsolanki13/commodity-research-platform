@@ -83,7 +83,6 @@ def create_app() -> FastAPI:
     async def startup_backfill_run_index() -> None:
         """Backfill run index from disk on startup if index is empty or stale."""
         import asyncio  # noqa: PLC0415
-        from pathlib import Path as _Path  # noqa: PLC0415
 
         async def _backfill() -> None:
             from src.data.run_index import (  # noqa: PLC0415
@@ -95,9 +94,7 @@ def create_app() -> FastAPI:
             if not existing:
                 logger.info("Startup: run index empty — backfilling from disk...")
                 loop = asyncio.get_running_loop()
-                n = await loop.run_in_executor(
-                    None, lambda: backfill_from_disk(_Path("data/runs"))
-                )
+                n = await loop.run_in_executor(None, backfill_from_disk)
                 logger.info("Startup backfill complete: %d runs indexed", n)
             else:
                 logger.info(
