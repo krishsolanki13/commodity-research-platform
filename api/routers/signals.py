@@ -24,6 +24,7 @@ from api.models import (
     StrategyMeta,
     series_to_columnar,
 )
+from src.core.ids import time_stamped_id
 
 router = APIRouter(prefix="/api", tags=["signals"])
 logger = logging.getLogger(__name__)
@@ -606,8 +607,7 @@ async def evaluate_signal_async(
         n_contracts=n_contracts,
     )
 
-    now = datetime.datetime.now(datetime.UTC)
-    job_id = f"{now.strftime('%Y%m%d_%H%M%S')}_eval_{request.strategy}_{request.asset}"
+    job_id = time_stamped_id("eval", request.strategy, request.asset)
     _evaluate_tasks[job_id] = {"status": "queued", "result": None, "error": None}
     background_tasks.add_task(_run_evaluate_task, job_id=job_id, request=request)
     logger.info("Evaluate job queued: %s", job_id)

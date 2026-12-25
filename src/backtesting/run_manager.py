@@ -10,7 +10,6 @@ RunManager class is added in Increment 4.
 
 from __future__ import annotations
 
-import datetime
 import json
 import logging
 import math
@@ -22,11 +21,15 @@ from typing import Any
 import pandas as pd
 
 from src.core.config import Config
+from src.core.ids import time_stamped_id
 from src.core.types import BacktestResult, PerformanceReport, TradeRecord
 
 
 def generate_run_id(strategy_name: str, asset: str) -> str:
-    """Generate a run_id in the format YYYYMMDD_HHMMSS_{strategy}_{asset}.
+    """Generate a run_id in the format YYYYMMDD_HHMMSS-a1b2c3_{strategy}_{asset}.
+
+    The six hex digits are random, so two runs of one second have two ids.
+    Runs saved before the digits were added keep their id without them.
 
     Args:
         strategy_name: Strategy identifier (e.g., "ema_crossover").
@@ -35,8 +38,7 @@ def generate_run_id(strategy_name: str, asset: str) -> str:
     Returns:
         run_id string. See ADR-009.
     """
-    timestamp = datetime.datetime.now(tz=datetime.UTC).strftime("%Y%m%d_%H%M%S")
-    return f"{timestamp}_{strategy_name}_{asset}"
+    return time_stamped_id(strategy_name, asset)
 
 
 class RunManager:
@@ -63,9 +65,12 @@ class RunManager:
         pnl_series.parquet, positions.parquet, and gate_status.parquet for a
         run whose signal has a gate. Does NOT write
         metrics.json — that is Module 6's responsibility.
+
+        Raises:
+            FileExistsError: If the run directory exists. Nothing is written.
         """
         run_dir = Path(self._config.paths["runs"]) / backtest_result.run_id
-        run_dir.mkdir(parents=True, exist_ok=True)
+        run_dir.mkdir(parents=True, exist_ok=False)
 
         params = asdict(backtest_result.metadata)
         params["data_start"] = backtest_result.metadata.data_start.isoformat()

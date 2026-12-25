@@ -188,6 +188,7 @@ if run_analysis:
         # Portfolio persistence (ADR-009 Phase 3)
         run_dir = Path(config.paths["runs"]) / multi_result.run_id
         with contextlib.suppress(Exception):
+            run_dir.mkdir(parents=True, exist_ok=False)
             save_portfolio_summary(perf_report, run_dir)
 
     st.session_state["m19_multi_result"] = multi_result

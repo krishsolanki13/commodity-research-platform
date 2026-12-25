@@ -31,6 +31,7 @@ from api.parameter_validation import (
     validate_strategy_params,
     validate_walk_forward_grid,
 )
+from src.core.ids import time_stamped_id
 from src.core.provenance import as_json_fields
 
 if TYPE_CHECKING:
@@ -164,7 +165,7 @@ def _run_validation_task(
 
         # Persist to disk before updating in-memory state (disk is authoritative)
         run_dir = _VALIDATION_DIR / validation_run_id
-        run_dir.mkdir(parents=True, exist_ok=True)
+        run_dir.mkdir(parents=True, exist_ok=False)
 
         # The trial-set manifest is written to its own file (never into the
         # report JSON). The report records the file name and the returned hash.
@@ -384,8 +385,6 @@ async def launch_validation(
     Poll GET /api/validation/{id}/status to detect completion.
     Retrieve results with GET /api/validation/{id}/report once complete.
     """
-    import datetime  # noqa: PLC0415
-
     from src.core.config import Config  # noqa: PLC0415
 
     validate_strategy_params(request.strategy_name, request.parameters)
@@ -397,10 +396,8 @@ async def launch_validation(
         Config.load("config/").strategies,
     )
 
-    now = datetime.datetime.now(datetime.UTC)
-    validation_run_id = (
-        f"{now.strftime('%Y%m%d_%H%M%S')}_validation_"
-        f"{request.asset}_{request.strategy_name}"
+    validation_run_id = time_stamped_id(
+        "validation", request.asset, request.strategy_name
     )
 
     _register(validation_run_id)

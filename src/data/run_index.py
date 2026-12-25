@@ -320,7 +320,7 @@ def backfill_from_disk(runs_dir: Path | None = None) -> int:
 
 
 def _asset_from_run_id(run_id: str) -> str:
-    """Extract asset from run_id convention: YYYYMMDD_HHMMSS_strategy_asset."""
+    """Extract asset from run_id convention: date_time_strategy_asset."""
     parts = run_id.split("_")
     return parts[-1] if len(parts) >= 4 else ""
 

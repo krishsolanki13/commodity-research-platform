@@ -28,6 +28,7 @@ from api.models import (
     series_to_columnar,
 )
 from api.parameter_validation import validate_strategy_params
+from src.core.ids import time_stamped_id
 from src.core.provenance import as_json_fields
 
 router = APIRouter(prefix="/api/portfolio", tags=["portfolio"])
@@ -192,6 +193,9 @@ def _run_portfolio_task(
             sizer=sizer,
             from_date=parsed_from,
             to_date=parsed_to,
+            # The run keeps the id of its launch, so a link made from the
+            # polling id finds the folder after a restart.
+            run_id=resolve_artifact_id(polling_run_id),
         )
 
         # Save individual per-asset run artifacts so /api/runs/{assetRunId}
@@ -222,7 +226,7 @@ def _run_portfolio_task(
 
         run_id = multi_result.run_id
         run_dir = Path(cfg.paths["runs"]) / run_id
-        run_dir.mkdir(parents=True, exist_ok=True)
+        run_dir.mkdir(parents=True, exist_ok=False)
         state.update(polling_run_id, "persisting")
         save_portfolio_summary(port_report, run_dir)
 
@@ -280,12 +284,9 @@ def launch_portfolio(
     background_tasks: BackgroundTasks,
 ) -> TaskLaunchResponse:
     """Launch a portfolio backtest asynchronously."""
-    import datetime as dt  # noqa: PLC0415
-
     validate_strategy_params(request.strategy, request.params)
 
-    ts = dt.datetime.now(dt.UTC).strftime("%Y%m%d_%H%M%S")
-    polling_run_id = f"poll_{ts}_portfolio_{request.strategy}"
+    polling_run_id = f"poll_{time_stamped_id('portfolio', request.strategy)}"
     state.register(polling_run_id)
     background_tasks.add_task(_run_portfolio_task, polling_run_id, request)
     return TaskLaunchResponse(run_id=polling_run_id, status="queued")
@@ -299,7 +300,7 @@ async def list_portfolio_runs(
 
     Scans RUNS_DIR for directories containing portfolio_summary.json.
     Returns runs sorted newest-first by directory name (which encodes
-    execution timestamp: YYYYMMDD_HHMMSS_portfolio_{strategy}).
+    execution timestamp: YYYYMMDD_HHMMSS-a1b2c3_portfolio_{strategy}).
 
     Replaces the frontend portfolioHistory Zustand+localStorage store
     with a proper server-side run list.

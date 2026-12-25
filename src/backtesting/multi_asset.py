@@ -23,6 +23,7 @@ import pandas as pd
 from src.backtesting.engine import VectorizedBacktester
 from src.backtesting.run_record import build_run_record, gate_status_of
 from src.core.config import Config
+from src.core.ids import time_stamped_id
 from src.core.returns import align_to_calendar
 from src.core.types import BacktestResult, MultiAssetBacktestResult
 from src.data.loader import DataLoader
@@ -86,6 +87,7 @@ class MultiAssetRunner:
         sizer: PositionSizer | None = None,
         from_date: date | None = None,
         to_date: date | None = None,
+        run_id: str | None = None,
     ) -> MultiAssetBacktestResult:
         """Run the strategy across all specified assets and aggregate results.
 
@@ -112,6 +114,7 @@ class MultiAssetRunner:
                 for equal-vol contributions across assets.
             from_date: Inclusive start date for per-asset OHLCV. None = full history.
             to_date: Inclusive end date for per-asset OHLCV. None = full history.
+            run_id: Portfolio run identifier. None = generate one.
 
         Returns:
             MultiAssetBacktestResult with per-asset results and aggregated
@@ -124,7 +127,8 @@ class MultiAssetRunner:
         if not assets:
             raise ValueError("MultiAssetRunner.run(): assets list must not be empty.")
 
-        run_id = self._generate_portfolio_run_id(strategy_name)
+        if run_id is None:
+            run_id = self._generate_portfolio_run_id(strategy_name)
         executed_at = datetime.now(UTC)
 
         asset_results: dict[str, BacktestResult] = {}
@@ -363,10 +367,10 @@ class MultiAssetRunner:
     def _generate_portfolio_run_id(strategy_name: str) -> str:
         """Generate a portfolio-level run identifier.
 
-        Format: YYYYMMDD_HHMMSS_portfolio_{strategy_name}
+        Format: YYYYMMDD_HHMMSS-a1b2c3_portfolio_{strategy_name}
 
-        This is distinct from per-asset run IDs (YYYYMMDD_HHMMSS_{strategy}_{asset}).
+        This is distinct from per-asset run IDs
+        (YYYYMMDD_HHMMSS-a1b2c3_{strategy}_{asset}).
         Portfolio runs are not persisted by MultiAssetRunner — that is Module 15.
         """
-        ts = datetime.now(UTC).strftime("%Y%m%d_%H%M%S")
-        return f"{ts}_portfolio_{strategy_name}"
+        return time_stamped_id("portfolio", strategy_name)

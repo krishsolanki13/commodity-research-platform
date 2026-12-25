@@ -22,6 +22,7 @@ from api.models import (
 )
 from api.parameter_validation import validate_strategy_params
 from api.routers.signals import _evaluate_signal_sync
+from src.core.ids import time_stamped_id
 
 router = APIRouter(prefix="/api", tags=["backtests"])
 
@@ -268,8 +269,7 @@ def launch_backtest(
             n_contracts=n_contracts,
         )
 
-    ts = datetime.datetime.now(datetime.UTC).strftime("%Y%m%d_%H%M%S")
-    polling_run_id = f"poll_{ts}_{request.strategy}_{request.asset}"
+    polling_run_id = f"poll_{time_stamped_id(request.strategy, request.asset)}"
     state.register(polling_run_id)
     background_tasks.add_task(_run_backtest_task, polling_run_id, request)
     return TaskLaunchResponse(run_id=polling_run_id, status="queued")

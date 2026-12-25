@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING
 import numpy as np
 import pandas as pd
 
+from src.core.ids import time_stamped_id
 from src.core.provenance import capture
 from src.core.types import (
     TrainTestSplit,
@@ -346,10 +347,7 @@ class WalkForwardValidator:
         dsr_method = headline.method
 
         # Unique run identifier
-        now = datetime.datetime.now(datetime.UTC)
-        validation_run_id = (
-            f"{now.strftime('%Y%m%d_%H%M%S')}_validation_{asset}_{strategy_name}"
-        )
+        validation_run_id = time_stamped_id("validation", asset, strategy_name)
 
         _prov = capture()
         manifest = trials_mod.build_trial_manifest(
@@ -670,11 +668,8 @@ class WalkForwardValidator:
 
         train = [f.train_sharpe for f in folds if f.chosen_parameters is not None]
         chosen = [c.chosen for c in choices if c.chosen is not None]
-        now = datetime.datetime.now(datetime.UTC)
         return ValidationReport(
-            validation_run_id=(
-                f"{now.strftime('%Y%m%d_%H%M%S')}_validation_{asset}_{strategy_name}"
-            ),
+            validation_run_id=time_stamped_id("validation", asset, strategy_name),
             asset=asset,
             strategy_name=strategy_name,
             parameters=parameters,

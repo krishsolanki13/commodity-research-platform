@@ -72,7 +72,7 @@ class SweepRunner:
             param_grid: Dict mapping parameter names to lists of values.
                 E.g. {'fast_period': [10, 20, 50], 'slow_period': [100, 200]}
             sweep_id: Unique sweep identifier (assigned by the API layer).
-                Format: YYYYMMDD_HHMMSS_sweep_{strategy}_{asset}.
+                Format: YYYYMMDD_HHMMSS-a1b2c3_sweep_{strategy}_{asset}.
             progress_callback: Optional callback invoked after each combination
                 with the cumulative count of runs whose status is 'complete'.
 
@@ -160,7 +160,10 @@ class SweepRunner:
         from src.backtesting.pipeline_builder import (
             build_pipeline_components,  # noqa: PLC0415
         )
-        from src.backtesting.run_manager import RunManager  # noqa: PLC0415
+        from src.backtesting.run_manager import (  # noqa: PLC0415
+            RunManager,
+            generate_run_id,
+        )
         from src.backtesting.run_record import (  # noqa: PLC0415
             build_run_record,
             gate_status_of,
@@ -173,8 +176,7 @@ class SweepRunner:
 
         # Fallback run_id — used in the except block where result was never
         # constructed. Success path uses result.run_id.
-        now = datetime.datetime.now(datetime.UTC)
-        run_id = f"{now.strftime('%Y%m%d_%H%M%S')}_{strategy_name}_{asset}"
+        run_id = generate_run_id(strategy_name, asset)
 
         try:
             # DEV-EM5-1: build_pipeline_components returns 2-tuple
@@ -212,6 +214,8 @@ class SweepRunner:
                     ohlcv=ohlcv,
                     rule=rule,
                     signal_gen=signal_gen,
+                    # A sweep evaluates no signal before it runs.
+                    ic_gate_override=True,
                 ),
             )
 

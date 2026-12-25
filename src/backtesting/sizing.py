@@ -83,14 +83,17 @@ class VolatilityScaledSizer(PositionSizer):
     The estimate used at bar t is shifted by one bar: it ends with the return of
     bar t-1, so a position entered at the open of bar t does not see the close of
     bar t. Nothing is filled backwards: bars without enough history have no
-    estimate and are sized at zero.
+    estimate and are sized at zero. An estimate needs 20 returns and is used one
+    bar later, so the first 21 bars of a price series have size zero, and a trade
+    entered on one of them holds no position.
 
     configure() must be called with the OHLCV DataFrame before size() is called.
     VectorizedBacktester.run() handles this automatically before the simulation
     loop.
 
     size() returns 0.0 if configure() has not been called, if realized vol is NaN
-    (insufficient data for the lookback window), or if realized vol is zero.
+    (insufficient data for the lookback window), if realized vol is zero, or if
+    equity is zero or negative: an account without equity takes no position.
 
     See ADR-005 for the sizing architecture decision.
     See Architecture Section 12 (PositionSizer Interface).
@@ -230,7 +233,7 @@ class VolatilityScaledSizer(PositionSizer):
         """Return position size in USD notional scaled to target volatility.
 
         Returns 0.0 if signal is flat, configure() has not been called,
-        or realized_vol is NaN or non-positive.
+        realized_vol is NaN or non-positive, or current_equity is not positive.
 
         Signed notional per ADR-003: positive = long, negative = short.
 
@@ -242,9 +245,10 @@ class VolatilityScaledSizer(PositionSizer):
 
         Returns:
             Signed position size in USD notional.
-            0.0 if signal == 0, configure() not called, or realized_vol invalid.
+            0.0 if signal == 0, current_equity <= 0, configure() not called, or
+            realized_vol invalid.
         """
-        if signal == 0.0:
+        if signal == 0.0 or current_equity <= 0.0:
             return 0.0
 
         vol = realized_vol if realized_vol is not None else self._realized_vol
@@ -271,7 +275,12 @@ class VolatilityScaledSizer(PositionSizer):
         equity: float,
         bar_date: object = None,
     ) -> float:
-        """PositionSizer interface — delegates to size()."""
+        """PositionSizer interface: delegates to size().
+
+        Raises:
+            ValueError: If bar_date is given and is not a bar of the configured
+                series. The latest estimate would be information from the future.
+        """
         # TD-C: look up vol from rolling series at bar_date if available
         if (
             bar_date is not None
@@ -280,8 +289,11 @@ class VolatilityScaledSizer(PositionSizer):
         ):
             try:
                 pit_vol: float = float(self._vol_series.loc[bar_date])
-            except KeyError:
-                pit_vol = self._realized_vol  # fallback: date not in index
+            except KeyError as exc:
+                raise ValueError(
+                    f"VolatilityScaledSizer: no volatility estimate for {asset} "
+                    f"at {bar_date}: the date is not in the configured price series"
+                ) from exc
         else:
             pit_vol = self._realized_vol  # backward compat: no date provided
 

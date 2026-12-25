@@ -25,6 +25,7 @@ from api.models import (
     SweepStatusResponse,
 )
 from api.parameter_validation import validate_param_grid
+from src.core.ids import time_stamped_id
 from src.core.provenance import as_json_fields
 
 logger = logging.getLogger(__name__)
@@ -51,7 +52,7 @@ def _save_sweep_result(sweep_id: str, result: object) -> None:
     assert isinstance(result, SweepResult)
 
     run_dir = _SWEEPS_DIR / sweep_id
-    run_dir.mkdir(parents=True, exist_ok=True)
+    run_dir.mkdir(parents=True, exist_ok=False)
 
     runs_data = []
     for run in result.runs:
@@ -256,7 +257,6 @@ async def launch_sweep(
     Returns immediately with sweep_id and total combination count.
     Poll GET /api/sweeps/{sweep_id}/status for completion.
     """
-    import datetime as _dt  # noqa: PLC0415
     import itertools  # noqa: PLC0415
 
     param_values = list(request.param_grid.values())
@@ -270,10 +270,7 @@ async def launch_sweep(
 
     validate_param_grid(request.strategy_name, request.param_grid)
 
-    now = _dt.datetime.now(_dt.UTC)
-    sweep_id = (
-        f"{now.strftime('%Y%m%d_%H%M%S')}_sweep_{request.strategy_name}_{request.asset}"
-    )
+    sweep_id = time_stamped_id("sweep", request.strategy_name, request.asset)
 
     _sweep_tasks[sweep_id] = {
         "status": "queued",

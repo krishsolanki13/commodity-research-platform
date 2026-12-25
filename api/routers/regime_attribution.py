@@ -29,6 +29,7 @@ from api.models import (
 from src.analytics.regime_attribution import (
     _make_run_proxy,
 )
+from src.core.ids import time_stamped_id
 from src.core.provenance import as_json_fields
 
 logger = logging.getLogger(__name__)
@@ -71,27 +72,6 @@ def _regime_report_to_dict(report: object) -> dict:
     return _make_json_safe(raw)  # type: ignore[return-value]
 
 
-def _mark_regime_attribution_complete(portfolio_run_id: str) -> None:
-    """Set has_regime_attribution=True in portfolio_summary.json."""
-    summary_path = Path("data/runs") / portfolio_run_id / "portfolio_summary.json"
-    if not summary_path.exists():
-        logger.warning(
-            "Cannot update has_regime_attribution — summary not found: %s",
-            summary_path,
-        )
-        return
-    try:
-        data = json.loads(summary_path.read_text(encoding="utf-8"))
-        data["has_regime_attribution"] = True
-        summary_path.write_text(json.dumps(data, indent=2), encoding="utf-8")
-        logger.info(
-            "has_regime_attribution=True written for portfolio run %s",
-            portfolio_run_id,
-        )
-    except Exception as exc:  # noqa: BLE001
-        logger.warning("Could not update has_regime_attribution flag: %s", exc)
-
-
 def _save_regime_result(job_id: str, report: object) -> None:
     """Persist RegimeAttributionReport to disk."""
     # Import confirmed in Task 0
@@ -99,7 +79,7 @@ def _save_regime_result(job_id: str, report: object) -> None:
 
     assert isinstance(report, RegimeAttributionReport)
     job_dir = _REGIME_DIR / job_id
-    job_dir.mkdir(parents=True, exist_ok=True)
+    job_dir.mkdir(parents=True, exist_ok=False)
 
     regime_metrics_data = {}
     for regime_str, m in report.regime_metrics.items():
@@ -138,7 +118,7 @@ def _save_portfolio_regime_result(job_id: str, report: object) -> None:
     assert isinstance(report, PortfolioRegimeAttributionReport)
 
     job_dir = _REGIME_DIR / job_id
-    job_dir.mkdir(parents=True, exist_ok=True)
+    job_dir.mkdir(parents=True, exist_ok=False)
 
     portfolio_metrics_data = {
         regime: {
@@ -170,7 +150,6 @@ def _save_portfolio_regime_result(job_id: str, report: object) -> None:
         **as_json_fields(report),
     }
     (job_dir / "result.json").write_text(json.dumps(data, indent=2), encoding="utf-8")
-    _mark_regime_attribution_complete(report.portfolio_run_id)
 
 
 def _report_to_response(data: dict) -> RegimeAttributionResponse:
@@ -285,12 +264,7 @@ async def compute_regime_attribution(
     background_tasks: BackgroundTasks,
 ) -> RegimeAttributionJobStatusResponse:
     """Launch async regime attribution computation."""
-    import datetime as _dt  # noqa: PLC0415
-
-    now = _dt.datetime.now(_dt.UTC)
-    job_id = (
-        f"{now.strftime('%Y%m%d_%H%M%S')}_regime_{request.asset}_{request.run_id[:12]}"
-    )
+    job_id = time_stamped_id("regime", request.asset, request.run_id[:12])
 
     _regime_tasks[job_id] = {"status": "queued", "report": None, "error": None}
     background_tasks.add_task(
@@ -311,13 +285,7 @@ async def compute_portfolio_regime_attribution(
     request: PortfolioRegimeJobRequest,
     background_tasks: BackgroundTasks,
 ) -> RegimeAttributionJobStatusResponse:
-    import datetime as _dt  # noqa: PLC0415
-
-    now = _dt.datetime.now(_dt.UTC)
-    job_id = (
-        f"{now.strftime('%Y%m%d_%H%M%S')}_regime_portfolio_"
-        f"{request.portfolio_run_id[:12]}"
-    )
+    job_id = time_stamped_id("regime", "portfolio", request.portfolio_run_id[:12])
     _regime_tasks[job_id] = {"status": "queued", "report": None, "error": None}
     background_tasks.add_task(
         _run_portfolio_regime_task,

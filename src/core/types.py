@@ -1188,7 +1188,8 @@ class SweepRunSummary:
     that was run as part of a sweep. status='failed' entries have NaN
     metrics and a non-None error string.
 
-    run_id follows the standard format: YYYYMMDD_HHMMSS_{strategy}_{asset}.
+    run_id follows the standard format:
+    YYYYMMDD_HHMMSS-a1b2c3_{strategy}_{asset}.
     sweep_id tags this run to its parent sweep for MLflow grouping.
     """
 
