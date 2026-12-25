@@ -15,102 +15,35 @@ from api.curve_coverage import raise_if_insufficient_curve_coverage
 from api.exceptions import ApiError
 from api.models import (
     BacktestLaunchRequest,
+    SignalEvaluateRequest,
     SignalEvaluationData,
     TaskLaunchResponse,
     TaskStatusResponse,
 )
 from api.parameter_validation import validate_strategy_params
+from api.routers.signals import _evaluate_signal_sync
 
 router = APIRouter(prefix="/api", tags=["backtests"])
 
 
-def _build_full_pipeline(
-    strategy: str, params: dict[str, Any], asset: str
-) -> tuple[list[Any], Any]:
-    """Return (indicators, signal_generator) for strategy + params.
+def _evaluate_window(request: BacktestLaunchRequest) -> SignalEvaluationData | None:
+    """Evaluate the signal on the requested window, or return None without one.
 
-    Mirrors _build_signal_pipeline() in signals.py — kept local to avoid
-    cross-router imports. TD-M14-A equivalent: extract to pipeline_builder.py
-    in a future housekeeping pass.
+    The numbers come from the function behind POST /api/signals/evaluate. An
+    error is left to the caller, so the job fails with its reason.
     """
-    from src.research.momentum import Momentum  # noqa: PLC0415
-    from src.research.moving_averages import EMA  # noqa: PLC0415
-    from src.research.oscillators import RSI  # noqa: PLC0415
-    from src.signal.breakout import DonchianBreakoutSignal  # noqa: PLC0415
-    from src.signal.reversion import RSIReversionSignal  # noqa: PLC0415
-    from src.signal.trend import EMACrossoverSignal, MomentumSignal  # noqa: PLC0415
-
-    if strategy == "ema_crossover":
-        fast = params.get("fast_period", 50)
-        slow = params.get("slow_period", 200)
-        return [EMA(period=fast), EMA(period=slow)], EMACrossoverSignal(
-            fast_period=fast, slow_period=slow
+    if request.evaluation_window is None:
+        return None
+    response = _evaluate_signal_sync(
+        SignalEvaluateRequest(
+            asset=request.asset,
+            strategy=request.strategy,
+            params=request.params,
+            from_date=request.evaluation_window.from_date,
+            to_date=request.evaluation_window.to_date,
         )
-
-    if strategy == "momentum":
-        lookback = params.get("lookback_period", 20)
-        z_window = params.get("z_score_window", 63)
-        return [Momentum(lookback=lookback)], MomentumSignal(
-            lookback=lookback, z_score_window=z_window
-        )
-
-    if strategy == "rsi_reversion":
-        period = params.get("period", 14)
-        return [RSI(period=period)], RSIReversionSignal(period=period)
-
-    if strategy == "donchian_breakout":
-        ch_period = params.get("channel_period", 20)
-        return [], DonchianBreakoutSignal(channel_period=ch_period)
-
-    if strategy == "carry":
-        from src.core.config import Config  # noqa: PLC0415
-        from src.signal.carry import CarrySignal  # noqa: PLC0415
-
-        return [], CarrySignal(
-            config=Config.load(),
-            threshold=params.get("threshold", 0.0),
-            n_contracts=int(params.get("n_contracts", 4)),
-        )
-
-    if strategy == "wti_brent_spread":
-        from src.core.config import Config  # noqa: PLC0415
-        from src.signal.spread import WTIBrentSpreadSignal  # noqa: PLC0415
-
-        if asset != "wti":
-            raise ValueError(f"wti_brent_spread requires asset='wti', got '{asset}'")
-        return [], WTIBrentSpreadSignal(
-            config=Config.load(),
-            lookback=int(params.get("lookback", 63)),
-            threshold=float(params.get("threshold", 1.0)),
-            gate=str(params.get("gate", "expanding")),
-            gate_alpha=float(params.get("gate_alpha", 0.05)),
-            gate_min_obs=int(params.get("gate_min_obs", 252)),
-        )
-
-    if strategy == "cot_positioning":
-        from src.core.config import Config  # noqa: PLC0415
-        from src.signal.cot import COTPositioningSignal  # noqa: PLC0415
-
-        return [], COTPositioningSignal(
-            config=Config.load(),
-            upper_pct=float(params.get("upper_pct", 80.0)),
-            lower_pct=float(params.get("lower_pct", 20.0)),
-        )
-
-    if strategy == "eia_inventory":
-        from src.core.config import Config  # noqa: PLC0415
-        from src.signal.eia import EIAInventorySignal  # noqa: PLC0415
-
-        return [], EIAInventorySignal(
-            config=Config.load(),
-            threshold=float(params.get("threshold", 1.0)),
-        )
-
-    raise ApiError(
-        code="UNKNOWN_STRATEGY",
-        message=f"Strategy '{strategy}' is not registered.",
-        status=400,
     )
+    return response.evaluation
 
 
 def _api_eval_to_core(
@@ -118,16 +51,21 @@ def _api_eval_to_core(
     *,
     signal_name: str,
     asset: str,
-    evaluation_start: datetime.date,
-    evaluation_end: datetime.date,
 ) -> Any:
     """Convert API SignalEvaluationData → core SignalEvaluation dataclass.
 
-    evaluation_window maps to ic_rolling_window. ic_band and computed_at are
-    API-only fields and are not stored on the dataclass (they remain in
-    params.json via _persist_signal_evaluation).
+    evaluation_window maps to ic_rolling_window, and the bars of the window give
+    the evaluation dates. ic_band and computed_at are API-only fields and are not
+    stored on the dataclass (they remain in params.json via
+    _persist_signal_evaluation).
+
+    Raises:
+        ValueError: If the evaluation does not name its window.
     """
     from src.core.types import SignalEvaluation  # noqa: PLC0415
+
+    if se.window is None:
+        raise ValueError("the evaluation does not name its window")
 
     def _f(v: float | None) -> float:
         return float("nan") if v is None else v
@@ -146,8 +84,8 @@ def _api_eval_to_core(
         ic_decay=ic_decay,
         turnover=_f(se.turnover),
         ic_rolling_window=se.evaluation_window,
-        evaluation_start=evaluation_start,
-        evaluation_end=evaluation_end,
+        evaluation_start=datetime.date.fromisoformat(se.window.first_bar),
+        evaluation_end=datetime.date.fromisoformat(se.window.last_bar),
     )
 
 
@@ -164,7 +102,10 @@ def _persist_signal_evaluation(
     """
     params_path = Path(cfg.paths["runs"]) / run_id / "params.json"
     params = json.loads(params_path.read_text(encoding="utf-8"))
-    params["signal_evaluation"] = se_data.model_dump() if se_data is not None else None
+    # Through JSON, so a number that is not defined is stored as null.
+    params["signal_evaluation"] = (
+        json.loads(se_data.model_dump_json()) if se_data is not None else None
+    )
     params_path.write_text(json.dumps(params, indent=2), encoding="utf-8")
 
 
@@ -174,6 +115,9 @@ def _run_backtest_task(polling_run_id: str, request: BacktestLaunchRequest) -> N
         state.update(polling_run_id, "running")
 
         from src.backtesting.engine import VectorizedBacktester  # noqa: PLC0415
+        from src.backtesting.pipeline_builder import (  # noqa: PLC0415
+            build_pipeline_components,
+        )
         from src.backtesting.run_manager import RunManager  # noqa: PLC0415
         from src.backtesting.run_record import (  # noqa: PLC0415
             build_run_record,
@@ -188,7 +132,7 @@ def _run_backtest_task(polling_run_id: str, request: BacktestLaunchRequest) -> N
         from src.performance.report import PerformanceEngine  # noqa: PLC0415
         from src.research.feature_frame import FeatureFrame  # noqa: PLC0415
         from src.research.pipeline import FeaturePipeline  # noqa: PLC0415
-        from src.signal.entry_rules import resolve_entry_rule  # noqa: PLC0415
+        from src.signal.parameters import entry_rule_for  # noqa: PLC0415
         from src.signal.position import PositionSignalConstructor  # noqa: PLC0415
 
         cfg = Config.load()
@@ -206,8 +150,12 @@ def _run_backtest_task(polling_run_id: str, request: BacktestLaunchRequest) -> N
         end = datetime.date.fromisoformat(request.to_date) if request.to_date else None
         ohlcv = DataLoader(cfg).load(request.asset, start=start, end=end)
 
-        indicators, signal_gen = _build_full_pipeline(
-            request.strategy, request.params, request.asset
+        # The gate comes before the backtest. Without a window there is no
+        # evaluation, and the run records the override.
+        se_data = _evaluate_window(request)
+
+        indicators, signal_gen = build_pipeline_components(
+            request.strategy, request.params, cfg
         )
         if indicators:
             feature_frame = FeaturePipeline(indicators).compute(
@@ -218,24 +166,13 @@ def _run_backtest_task(polling_run_id: str, request: BacktestLaunchRequest) -> N
 
         raw_signal = signal_gen.generate(feature_frame)
 
-        # Prefer client-provided IC Gate evaluation. None = IC Gate override
-        # (or absent field) — persist null and skip recompute so override is
-        # visible on the Signal Quality tab.
-        se_data = request.signal_evaluation
-        if se_data is not None:
-            eval_start = ohlcv.index[0].date()
-            eval_end = ohlcv.index[-1].date()
-            signal_evaluation = _api_eval_to_core(
-                se_data,
-                signal_name=signal_gen.name,
-                asset=request.asset,
-                evaluation_start=eval_start,
-                evaluation_end=eval_end,
-            )
-        else:
-            signal_evaluation = None
+        signal_evaluation = (
+            _api_eval_to_core(se_data, signal_name=signal_gen.name, asset=request.asset)
+            if se_data is not None
+            else None
+        )
 
-        rule = resolve_entry_rule(request.strategy, request.params)
+        rule = entry_rule_for(request.strategy, request.params, cfg.strategies)
         pos_signal = PositionSignalConstructor().build(
             raw_signal,
             entry=rule.entry_long,
@@ -310,8 +247,10 @@ def launch_backtest(
 ) -> TaskLaunchResponse:
     """Launch a backtest asynchronously. Returns polling run_id immediately.
 
-    signal_evaluation: null is accepted without error — gate
-    enforcement is client-side doctrine only (ADR-007).
+    With evaluation_window the job evaluates the signal on that window first and
+    stores the numbers with the run; an evaluation that fails fails the job.
+    evaluation_window: null is accepted without error; gate enforcement is
+    client-side doctrine only (ADR-007).
     """
     validate_strategy_params(request.strategy, request.params)
     n_contracts = int(request.params.get("n_contracts", 4))
@@ -321,6 +260,13 @@ def launch_backtest(
         request.from_date,
         n_contracts=n_contracts,
     )
+    if request.evaluation_window is not None:
+        raise_if_insufficient_curve_coverage(
+            request.strategy,
+            request.asset,
+            request.evaluation_window.from_date,
+            n_contracts=n_contracts,
+        )
 
     ts = datetime.datetime.now(datetime.UTC).strftime("%Y%m%d_%H%M%S")
     polling_run_id = f"poll_{ts}_{request.strategy}_{request.asset}"

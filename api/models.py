@@ -1,10 +1,17 @@
 from __future__ import annotations
 
+import datetime
 import math
 from typing import Any, Literal
 
 import pandas as pd
-from pydantic import BaseModel, Field, field_serializer, model_validator
+from pydantic import (
+    BaseModel,
+    Field,
+    field_serializer,
+    field_validator,
+    model_validator,
+)
 from pydantic_core import PydanticCustomError
 
 # ── Shared primitives ─────────────────────────────────────────────────────────
@@ -193,6 +200,44 @@ class DecayEntry(BaseModel):
     ic: float | None  # None if insufficient data
 
 
+class EvaluationWindow(BaseModel):
+    """The period a launch evaluates the signal on. null is an open end."""
+
+    from_date: str | None
+    to_date: str | None
+
+    @field_validator("from_date", "to_date")
+    @classmethod
+    def _iso_date(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        try:
+            parsed = datetime.date.fromisoformat(value)
+        except ValueError as exc:
+            raise PydanticCustomError(
+                "invalid_date", "a date must be written as YYYY-MM-DD"
+            ) from exc
+        return parsed.isoformat()
+
+    @model_validator(mode="after")
+    def _ordered(self) -> EvaluationWindow:
+        # ISO dates sort as text.
+        if self.from_date and self.to_date and self.from_date > self.to_date:
+            raise PydanticCustomError(
+                "invalid_window", "from_date must not be after to_date"
+            )
+        return self
+
+
+class EvaluationWindowUsed(BaseModel):
+    """The requested period of an evaluation and the bars found in it."""
+
+    from_date: str | None  # as requested; null is an open end
+    to_date: str | None
+    first_bar: str  # ISO date
+    last_bar: str  # ISO date
+
+
 class SignalEvaluationData(BaseModel):
     """IC Gate data. ic_band follows ADR-007 five-way classification:
     |IC| >= 0.05 and IC > 0  → "strong"
@@ -214,6 +259,7 @@ class SignalEvaluationData(BaseModel):
     rank_ic: float | None = None  # Spearman rank IC at horizon 1
     rank_decay: list[DecayEntry] | None = None  # rank IC at horizons 1, 2, 5, 10, 20
     icir_rolling_overlapping: float | None = None  # ICIR from overlapping windows
+    window: EvaluationWindowUsed | None = None  # null on older runs
 
 
 class SignalEvaluateRequest(BaseModel):
@@ -244,6 +290,10 @@ class SignalEvaluateResponse(BaseModel):
     carry_chain: CarryChain | None = None  # carry only
 
 
+SIGNAL_EVALUATION_MESSAGE = (
+    "signal_evaluation is not accepted; send evaluation_window and the server "
+    "computes the evaluation"
+)
 SIGNAL_THRESHOLD_MESSAGE = (
     "signal_threshold is not accepted; set the entry and exit parameters of the "
     "strategy (for momentum: entry_threshold, exit_threshold)"
@@ -274,14 +324,26 @@ class BacktestLaunchRequest(BaseModel):
     sizing_method: Literal["fixed_notional", "volatility_scaled"] = "fixed_notional"
     notional_usd: float = 100_000.0
     target_annual_vol: float | None = None
-    signal_evaluation: SignalEvaluationData | None = None
-    # None = IC gate override. The API accepts this without error — gate
-    # enforcement is client-side doctrine only (ADR-007).
+    evaluation_window: EvaluationWindow | None = None
+    # The server evaluates the signal on this window before the backtest and
+    # stores the numbers. null = launched without an evaluation (IC gate
+    # override). Accepted without error: gate enforcement is client-side
+    # doctrine only (ADR-007).
 
     @model_validator(mode="before")
     @classmethod
     def _no_signal_threshold(cls, data: Any) -> Any:
         return _reject_signal_threshold(data)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _no_client_evaluation(cls, data: Any) -> Any:
+        """Refuse numbers typed by a client. An explicit null is ignored."""
+        if isinstance(data, dict) and data.get("signal_evaluation") is not None:
+            raise PydanticCustomError(
+                "signal_evaluation_not_accepted", SIGNAL_EVALUATION_MESSAGE
+            )
+        return data
 
 
 class TaskLaunchResponse(BaseModel):

@@ -168,7 +168,7 @@ class SweepRunner:
         from src.core.types import SweepRunSummary  # noqa: PLC0415
         from src.performance.report import PerformanceEngine  # noqa: PLC0415
         from src.research.pipeline import FeaturePipeline  # noqa: PLC0415
-        from src.signal.entry_rules import resolve_entry_rule  # noqa: PLC0415
+        from src.signal.parameters import entry_rule_for  # noqa: PLC0415
         from src.signal.position import PositionSignalConstructor  # noqa: PLC0415
 
         # Fallback run_id — used in the except block where result was never
@@ -187,7 +187,7 @@ class SweepRunner:
             feature_frame = feature_pipeline.compute(ohlcv, asset=asset)
             raw_signal = signal_gen.generate(feature_frame)
 
-            rule = resolve_entry_rule(strategy_name, parameters)
+            rule = entry_rule_for(strategy_name, parameters, self._config.strategies)
             position_signal = PositionSignalConstructor().build(
                 raw_signal,
                 entry=rule.entry_long,

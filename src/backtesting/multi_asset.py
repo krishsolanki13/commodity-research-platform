@@ -27,8 +27,8 @@ from src.core.returns import align_to_calendar
 from src.core.types import BacktestResult, MultiAssetBacktestResult
 from src.data.loader import DataLoader
 from src.research.pipeline import FeaturePipeline
-from src.signal.entry_rules import resolve_entry_rule
 from src.signal.evaluation import SignalEvaluator
+from src.signal.parameters import entry_rule_for
 from src.signal.position import PositionSignalConstructor
 
 if TYPE_CHECKING:
@@ -106,7 +106,7 @@ class MultiAssetRunner:
             strategy_name: Strategy identifier matching strategies.yaml
                 (ema_crossover | momentum | rsi_reversion | donchian_breakout).
             parameters: Strategy parameters applied identically to all assets.
-                Must contain the required keys for the chosen strategy.
+                A missing name takes its value from strategies.yaml.
             sizer: Optional PositionSizer override. If None, uses FixedNotionalSizer
                 from config (default $100,000/signal). Pass VolatilityScaledSizer
                 for equal-vol contributions across assets.
@@ -264,7 +264,7 @@ class MultiAssetRunner:
             )
 
         # Step 5: Construct position signal
-        rule = resolve_entry_rule(strategy_name, parameters)
+        rule = entry_rule_for(strategy_name, parameters, self._config.strategies)
         position_signal = PositionSignalConstructor().build(
             raw_signal,
             entry=rule.entry_long,

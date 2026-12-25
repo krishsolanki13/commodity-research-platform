@@ -1,8 +1,9 @@
 """Pipeline construction utilities for signal research and backtesting.
 
 Extracted from MultiAssetRunner._build_pipeline_components() (TD-M14-A).
-Previously duplicated between multi_asset.py and dashboard/pages/3_strategy_builder.py.
-Both callers now import build_pipeline_components() from this module.
+Every path that turns a strategy name and parameters into a signal generator uses
+build_pipeline_components(): single runs, portfolios, sweeps, validation, the
+signal endpoints and the replay.
 """
 
 from __future__ import annotations
@@ -14,6 +15,7 @@ from src.research.momentum import Momentum
 from src.research.moving_averages import EMA
 from src.research.oscillators import RSI
 from src.signal.breakout import DonchianBreakoutSignal
+from src.signal.parameters import complete_params
 from src.signal.reversion import RSIReversionSignal
 from src.signal.trend import EMACrossoverSignal, MomentumSignal
 
@@ -26,10 +28,11 @@ def build_pipeline_components(
     """Return (indicators, signal_generator) for the given strategy and params.
 
     Args:
-        strategy_name: One of ema_crossover | momentum | rsi_reversion |
-            donchian_breakout | carry.
-        parameters: Parameter dict matching the strategy's schema.
-        config: Platform Config (used by carry; reserved for others).
+        strategy_name: Catalog name of the strategy.
+        parameters: Parameter dict matching the strategy's schema. A missing
+            name takes its value from the strategy's block in strategies.yaml;
+            the dict itself is not changed.
+        config: Platform Config.
 
     Returns:
         (indicators: list[Indicator], signal_gen: SignalGenerator)
@@ -37,7 +40,9 @@ def build_pipeline_components(
     Raises:
         ValueError: If strategy_name is not recognized.
     """
-    _ = config  # reserved for future config-driven strategy defaults
+    parameters = complete_params(
+        strategy_name, parameters, getattr(config, "strategies", None)
+    )
 
     if strategy_name == "ema_crossover":
         fast = int(parameters["fast_period"])

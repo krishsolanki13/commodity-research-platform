@@ -36,6 +36,7 @@ from src.signal.entry_rules import (
     resolve_entry_rule,
     resolve_legacy_entry_rule,
 )
+from src.signal.parameters import complete_params
 from src.signal.position import PositionSignalConstructor
 from src.validation.inference import (
     effective_trials,
@@ -764,7 +765,8 @@ def position_signal(
         feature_frame = FeatureFrame(ohlcv, feature_specs=[], asset=asset)
 
     raw_signal = signal_gen.generate(feature_frame)
-    return signal_gen.name, _positions_for(strategy_name, params, raw_signal, threshold)
+    used = complete_params(strategy_name, params, getattr(config, "strategies", None))
+    return signal_gen.name, _positions_for(strategy_name, used, raw_signal, threshold)
 
 
 def backtest_returns(
