@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import logging
+from collections.abc import AsyncIterator
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -10,6 +13,35 @@ from api.exceptions import ApiError
 from api.models import ErrorDetail, ErrorEnvelope, HealthResponse
 
 logger = logging.getLogger(__name__)
+
+
+async def _backfill_run_index() -> None:
+    """Fill the run index from disk if it is empty. A failure is only logged."""
+    from src.data.run_index import (  # noqa: PLC0415
+        backfill_from_disk,
+        query_runs,
+    )
+
+    try:
+        if query_runs(limit=1):
+            logger.info("Startup: run index has existing entries, no backfill")
+            return
+        logger.info("Startup: run index empty, backfilling from disk")
+        loop = asyncio.get_running_loop()
+        n = await loop.run_in_executor(None, backfill_from_disk)
+        logger.info("Startup backfill complete: %d runs indexed", n)
+    except Exception:
+        logger.exception("Startup: run index backfill failed")
+
+
+@contextlib.asynccontextmanager
+async def _lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    """Backfill in the background while the application serves requests."""
+    backfill = asyncio.create_task(_backfill_run_index())
+    yield
+    backfill.cancel()
+    with contextlib.suppress(asyncio.CancelledError):
+        await backfill
 
 
 def create_app() -> FastAPI:
@@ -26,6 +58,7 @@ def create_app() -> FastAPI:
             "Route handlers perform no computation — they parse, call one "
             "src/ function, and serialize."
         ),
+        lifespan=_lifespan,
     )
 
     app.add_middleware(
@@ -78,30 +111,6 @@ def create_app() -> FastAPI:
     app.include_router(sweeps_router.router)
     app.include_router(intelligence_router.router)
     app.include_router(regime_attribution_router)
-
-    @app.on_event("startup")
-    async def startup_backfill_run_index() -> None:
-        """Backfill run index from disk on startup if index is empty or stale."""
-        import asyncio  # noqa: PLC0415
-
-        async def _backfill() -> None:
-            from src.data.run_index import (  # noqa: PLC0415
-                backfill_from_disk,
-                query_runs,
-            )
-
-            existing = query_runs(limit=1)
-            if not existing:
-                logger.info("Startup: run index empty — backfilling from disk...")
-                loop = asyncio.get_running_loop()
-                n = await loop.run_in_executor(None, backfill_from_disk)
-                logger.info("Startup backfill complete: %d runs indexed", n)
-            else:
-                logger.info(
-                    "Startup: run index has existing entries — skipping backfill"
-                )
-
-        asyncio.create_task(_backfill())
 
     return app
 

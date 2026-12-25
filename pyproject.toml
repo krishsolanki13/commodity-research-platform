@@ -35,6 +35,7 @@ dev = [
     "pytest-asyncio>=0.24",
     "hypothesis>=6.0",
     "pytest-timeout",
+    "import-linter>=2.18",
 ]
 
 [tool.setuptools.packages.find]
@@ -82,3 +83,40 @@ ignore_missing_imports = true
 
 [tool.ruff.lint.per-file-ignores]
 "dashboard/pages/*.py" = ["N999"]
+
+# The layers of src, top to bottom. A layer imports only the ones below it. The
+# four exceptions exist today; a new one fails the check in CI.
+[tool.importlinter]
+root_packages = ["src", "api"]
+
+[[tool.importlinter.contracts]]
+name = "Each layer of src imports only the layers below it"
+type = "layers"
+layers = [
+    "src.analytics",
+    "src.risk",
+    "src.validation",
+    "src.commodity",
+    "src.performance",
+    "src.backtesting",
+    "src.signal",
+    "src.research",
+    "src.data",
+    "src.core",
+]
+ignored_imports = [
+    # The carry signal reads the forward curve of each day.
+    "src.signal.carry -> src.commodity.curve",
+    # The carry signal reads the roll yield from the curve analytics.
+    "src.signal.carry -> src.commodity.term_structure",
+    # The rolling IC builds the signal of a named strategy.
+    "src.signal.evaluation -> src.backtesting.pipeline_builder",
+    # A sweep reports the metrics of each run that it starts.
+    "src.backtesting.sweep_runner -> src.performance.report",
+]
+
+[[tool.importlinter.contracts]]
+name = "src does not import api"
+type = "forbidden"
+source_modules = ["src"]
+forbidden_modules = ["api"]
