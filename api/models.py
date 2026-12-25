@@ -1171,14 +1171,13 @@ class EIADataResponse(BaseModel):
 class CurvePCAResponse(BaseModel):
     """Response for GET /api/intelligence/pca.
 
-    Forward curve PCA result for one asset. Factor interpretation:
-      PC1 (Level):     uniform loading on back-month contracts -> parallel curve shift
-      PC2 (Slope):     sign-alternating -> steepening/flattening
-      PC3 (Curvature): U-shaped -> curve bowing
+    PCA on the daily log changes of the forward curve of one asset. The name of
+    each component is in factor_labels, in the order of pc_labels. It is read from
+    the loadings: "level" if they share a sign, "slope" if the sign changes once
+    along the curve, "curvature" if it changes twice, else "factor k".
 
-    factor_series and factor_index_epoch_ms have equal length (n_observation_dates).
-    Front-month loading (index 0 in each PC vector) is zero — correct consequence
-    of front-price normalization.
+    factor_series and factor_index_epoch_ms have equal length (n_observation_dates,
+    the same number as n_obs).
     """
 
     asset: str
@@ -1192,3 +1191,8 @@ class CurvePCAResponse(BaseModel):
     factor_series: dict[str, list[float | None]]
     factor_index_epoch_ms: list[int]
     pc_labels: list[str]
+    factor_labels: list[str]
+    method: str
+    n_obs: int
+    first_date: str  # ISO date of the first change used
+    last_date: str
