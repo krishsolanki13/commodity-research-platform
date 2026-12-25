@@ -8,6 +8,10 @@ so that a data refresh can be verified mechanically: take a fingerprint before t
 refresh, take one after, and compare. The comparison fails loudly if any history
 was lost (fewer bars, a later first date, a contract that disappeared).
 
+Every series with a close column also carries the SHA-256 of its closes. A hash
+that changed while the rows and dates stayed the same means that stored prices
+were revised. The comparison names these series as information; it does not fail.
+
 This script never writes to data/ except the single JSON file passed via --out.
 It imports nothing from src/ so that it keeps working even if src/ is broken.
 
@@ -26,6 +30,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as _dt
+import hashlib
 import json
 import sys
 from pathlib import Path
@@ -82,6 +87,9 @@ def _summarise(path: Path) -> dict[str, Any]:
         out["duplicate_dates"] = int(idx.duplicated().sum())
     else:
         out["first"] = out["last"] = None
+    if "close" in df.columns:
+        closes = df["close"].to_numpy(dtype="<f8")
+        out["close_sha256"] = hashlib.sha256(closes.tobytes()).hexdigest()
     return out
 
 
@@ -241,6 +249,55 @@ def compare(old: dict[str, Any], new: dict[str, Any]) -> list[str]:
     return problems
 
 
+def _price_series(fp: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    """Every series of a fingerprint that has a close hash, by name."""
+    series = {f"continuous/{key}": s for key, s in fp.get("continuous", {}).items()}
+    for asset, contracts in fp.get("contracts", {}).items():
+        for ticker, s in contracts.get("tickers", {}).items():
+            series[f"contracts/{asset}/{ticker}"] = s
+    return {name: s for name, s in series.items() if s.get("close_sha256")}
+
+
+def close_changes(
+    old: dict[str, Any], new: dict[str, Any]
+) -> tuple[list[str], int, int]:
+    """Series whose closes changed on the same dates, how many grew, how many had no hash.
+
+    The hash of a series with other rows or dates always changes, so it says
+    nothing about the old values. A series without a hash in the older
+    fingerprint cannot be compared. Both kinds are only counted.
+    """
+    revised: list[str] = []
+    grew = unknown = 0
+    before = _price_series(old)
+    for name, b in _price_series(new).items():
+        a = before.get(name)
+        if a is None:
+            unknown += 1
+        elif a["close_sha256"] == b["close_sha256"]:
+            continue
+        elif all(a.get(key) == b.get(key) for key in ("rows", "first", "last")):
+            revised.append(name)
+        else:
+            grew += 1
+    return revised, grew, unknown
+
+
+def _report_close_changes(old: dict[str, Any], new: dict[str, Any]) -> None:
+    revised, grew, unknown = close_changes(old, new)
+    compared = len(_price_series(new)) - grew - unknown
+    print("CLOSE PRICES (information, never a failure)")
+    for name in revised:
+        print(f"  {name}: close prices changed on the same rows and dates")
+    print(f"  {compared} series compared, {len(revised)} revised")
+    if grew:
+        print(f"  {grew} series have other rows or dates, so their hash changed too")
+    if unknown:
+        print(
+            f"  {unknown} series have no hash in the older file and were not compared"
+        )
+
+
 def _report_growth(old: dict[str, Any], new: dict[str, Any]) -> None:
     print("GROWTH (expected after a refresh)")
     for section in ("continuous", "cot", "eia"):
@@ -284,6 +341,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"ERROR reading fingerprints: {exc}", file=sys.stderr)
             return 2
         _report_growth(old, new)
+        _report_close_changes(old, new)
         problems = compare(old, new)
         if problems:
             print(f"\nREGRESSIONS ({len(problems)}) - history was lost or corrupted:")

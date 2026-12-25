@@ -11,14 +11,21 @@ These tests are the safety net for EM2 (engine correctness fixes):
 
 Fixture file: tests/fixtures/engine_golden_master.json
 To recreate: delete the fixture file and run pytest — it will be recreated.
+
+The input is pinned: Gold through GOLDEN_END, with a known hash of its closes. A
+data refresh appends bars after that day and changes nothing here. If the hash
+differs, the stored prices were revised, and the message says so before any engine
+result is compared. tests/test_engine_synthetic.py guards the engine without data.
 """
 
 from __future__ import annotations
 
+import datetime
 import hashlib
 import json
 from pathlib import Path
 
+import pandas as pd
 import pytest
 
 FIXTURE_PATH = Path("tests/fixtures/engine_golden_master.json")
@@ -28,28 +35,53 @@ ASSET = "gold"
 STRATEGY = "ema_crossover"
 PARAMETERS = {"fast_period": 50, "slow_period": 200}
 
+DATA_PATH = Path("data/processed/continuous/gold.parquet")
+GOLDEN_END = datetime.date(2026, 12, 3)
+# SHA-256 of the closes through GOLDEN_END as little-endian 64-bit floats
+GOLDEN_CLOSE_SHA256 = "d56cec5962ba88854d6c5fc55c49bd5c90856ab7bf7f519cce5bdf3bad6f90d3"
+
+
+def _require_data() -> None:
+    if not DATA_PATH.exists():
+        pytest.skip(
+            f"Gold Parquet not available at {DATA_PATH}. "
+            "Golden-master tests require local data files — skipped in CI."
+        )
+
+
+def _golden_input(config) -> pd.DataFrame:
+    """Load Gold through GOLDEN_END and check that it is the pinned input."""
+    from src.data.loader import DataLoader
+
+    ohlcv = DataLoader(config).load(ASSET, end=GOLDEN_END)
+    closes = ohlcv["close"].to_numpy(dtype="<f8")
+    digest = hashlib.sha256(closes.tobytes()).hexdigest()
+    assert digest == GOLDEN_CLOSE_SHA256, (
+        f"input changed: the {ASSET} closes through {GOLDEN_END} have the hash "
+        f"{digest}, not {GOLDEN_CLOSE_SHA256}. The stored prices were revised; the "
+        "engine was not compared."
+    )
+    return ohlcv
+
 
 @pytest.fixture(scope="module")
 def golden_result():
     """Run the canonical EMA 50/200 on Gold and return the BacktestResult."""
-    from pathlib import Path  # noqa: PLC0415
+    _require_data()
 
-    data_path = Path("data/processed/continuous/gold.parquet")
-    if not data_path.exists():
-        pytest.skip(
-            f"Gold Parquet not available at {data_path}. "
-            "Golden-master tests require local data files — skipped in CI."
-        )
+    from src.core.config import Config
 
+    return _run_golden(Config.load("config/"))
+
+
+def _run_golden(config):
+    """Backtest the pinned input with the canonical configuration."""
     from src.backtesting.engine import VectorizedBacktester
     from src.backtesting.pipeline_builder import build_pipeline_components
-    from src.core.config import Config
-    from src.data.loader import DataLoader
     from src.research.pipeline import FeaturePipeline
     from src.signal.position import PositionSignalConstructor
 
-    config = Config.load("config/")
-    ohlcv = DataLoader(config).load(ASSET)
+    ohlcv = _golden_input(config)
 
     indicators, signal_generator = build_pipeline_components(
         strategy_name=STRATEGY,
@@ -137,3 +169,36 @@ def test_golden_master_first_5_trades_stable(golden_result) -> None:
         f"  expected: {expected['first_5_trade_pnls']}\n"
         f"  actual:   {actual_pnls}"
     )
+
+
+# -- The pin -------------------------------------------------------------------
+
+
+def _config_with_gold(frame: pd.DataFrame, folder: Path):
+    """A config whose only stored series is the given Gold frame."""
+    from src.core.config import Config
+
+    config = Config.load("config/")
+    config.paths = {**config.paths, "processed_data": str(folder)}
+    target = folder / "continuous" / "gold.parquet"
+    target.parent.mkdir(parents=True)
+    frame.to_parquet(target)
+    return config
+
+
+def test_a_bar_after_the_end_changes_nothing(golden_result, tmp_path: Path) -> None:
+    """Failing input: a later bar with another close, which moved the last mark."""
+    frame = pd.read_parquet(DATA_PATH)
+    later = frame.iloc[[-1]] * 1.5
+    later.index = frame.index[[-1]] + pd.Timedelta(days=30)
+    assert later.index[0].date() > GOLDEN_END
+    config = _config_with_gold(pd.concat([frame, later]), tmp_path)
+    assert _equity_checksum(_run_golden(config)) == _equity_checksum(golden_result)
+
+
+def test_a_revised_close_is_reported_as_the_input(golden_result, tmp_path) -> None:
+    """Failing input: one close before the end moved by a cent."""
+    frame = pd.read_parquet(DATA_PATH)
+    frame.iloc[1000, frame.columns.get_loc("close")] += 0.01
+    with pytest.raises(AssertionError, match="input changed"):
+        _run_golden(_config_with_gold(frame, tmp_path))

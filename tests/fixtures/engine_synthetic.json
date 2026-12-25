@@ -1,0 +1,25 @@
+{
+  "description": "EMA 50/200 on 1,500 synthetic bars with one gap, fixed notional 100,000, commission 5, one tick of slippage.",
+  "input_sha256": "ff46d7d34513d04bdadbe9ab28f3282b1f4073a9b97cdc36e12b5fec7455c8ea",
+  "n_trades": 7,
+  "final_equity": 1023851.75,
+  "trade_pnls": [
+    -3600.9297,
+    -3619.9888,
+    -4743.3282,
+    -3211.4127,
+    10400.0067,
+    17266.2241,
+    11361.1833
+  ],
+  "entry_dates": [
+    "2018-10-09",
+    "2019-02-01",
+    "2019-02-20",
+    "2019-03-28",
+    "2019-12-06",
+    "2021-05-26",
+    "2022-08-26"
+  ],
+  "equity_sha256": "19e5d605b563e646fb8fa9974e52cb66143d38dcc091d8352e603ff993299b5c"
+}
