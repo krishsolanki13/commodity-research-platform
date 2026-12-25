@@ -774,8 +774,11 @@ class ValidationLaunchRequest(BaseModel):
     asset: str
     strategy_name: str
     parameters: dict[str, object]
-    n_splits: int = 5
-    embargo_bars: int = 10
+    n_splits: int = Field(default=5, ge=2, le=20)
+    embargo_bars: int = Field(default=10, ge=0, le=63)
+    mode: Literal["optimise", "fixed"] = "optimise"
+    # Partial parameter maps that replace the configured grid (optimise only).
+    grid: list[dict[str, object]] | None = None
 
 
 class ValidationStatusResponse(BaseModel):
@@ -784,6 +787,8 @@ class ValidationStatusResponse(BaseModel):
     validation_run_id: str
     status: str  # queued | running | complete | failed
     error: str | None = None
+    completed: int | None = None  # training evaluations done (optimise)
+    total: int | None = None  # grid points x folds (optimise)
 
 
 class TrainTestSplitResponse(BaseModel):
@@ -811,7 +816,17 @@ class WalkForwardFoldResponse(BaseModel):
     test_max_dd: float | None
     train_n_trades: int
     test_n_trades: int
-    overfitting_ratio: float | None
+    oos_is_sharpe_ratio: float | None = None
+    chosen_parameters: dict[str, object] | None = None
+    valid: bool | None = None
+    invalid_reason: str | None = None
+
+
+class ParameterStabilityResponse(BaseModel):
+    """How many folds chose one grid point."""
+
+    parameters: dict[str, object]
+    n_folds: int
 
 
 class ValidationReportResponse(BaseModel):
@@ -829,7 +844,7 @@ class ValidationReportResponse(BaseModel):
     outsample_sharpe: float | None
     insample_return: float | None
     outsample_return: float | None
-    overfitting_ratio: float | None
+    median_oos_is_sharpe_ratio: float | None = None
     sharpe_se: float | None  # Mertens (2002) standard error of the Sharpe
     psr: float | None
     n_trials: int  # trial count used for DSR; holds n_trials_unique
@@ -855,6 +870,21 @@ class ValidationReportResponse(BaseModel):
     dsr_method: str | None = None
     sharpe_se_method: str | None = None
     trial_set_sha256: str | None = None
+
+    # -- Walk-forward mode ------------------------------------------------
+    # A report stored without these is a fixed-parameter, in-sample report.
+    mode: Literal["optimise", "fixed"] = "fixed"
+    status: str | None = None  # ok | no_track
+    returns_basis: Literal["out_of_sample", "in_sample"] = "in_sample"
+    grid: list[dict[str, object]] | None = None
+    grid_sha256: str | None = None
+    n_wfo_configs: int | None = None
+    parameter_stability: list[ParameterStabilityResponse] = Field(default_factory=list)
+    outsample_sortino: float | None = None
+    outsample_max_drawdown: float | None = None
+    oos_series: ColumnarSeries | None = None  # columns: return, equity
+    n_folds_requested: int | None = None
+    n_folds_valid: int | None = None
 
 
 class RollingICResponse(BaseModel):

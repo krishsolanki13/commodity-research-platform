@@ -1018,9 +1018,9 @@ class TrainTestSplit:
 class WalkForwardFold:
     """Out-of-sample results for one walk-forward fold.
 
-    Contains performance metrics for both the train window (in-sample)
-    and the test window (out-of-sample). overfitting_ratio is the ratio
-    of test Sharpe to train Sharpe — values near 1.0 suggest no overfit.
+    Contains performance metrics for the train and the test window. In
+    optimise mode the train figures belong to the point chosen on that window
+    and the test figures are cut from the stitched track.
     """
 
     split: TrainTestSplit
@@ -1032,7 +1032,10 @@ class WalkForwardFold:
     test_max_dd: float
     train_n_trades: int
     test_n_trades: int
-    overfitting_ratio: float  # test_sharpe / train_sharpe; NaN if train_sharpe == 0
+    oos_is_sharpe_ratio: float  # test / train Sharpe; NaN unless train > 0
+    chosen_parameters: dict[str, Any] | None = None  # optimise mode only
+    valid: bool = True
+    invalid_reason: str | None = None
 
 
 @dataclass
@@ -1060,10 +1063,10 @@ class ValidationReport:
     # Walk-forward fold results
     folds: list[WalkForwardFold]
     insample_sharpe: float  # Sharpe on full training data (pre-split)
-    outsample_sharpe: float  # Mean Sharpe across test folds
-    insample_return: float  # Cumulative return on full training data
-    outsample_return: float  # Mean return across test folds
-    overfitting_ratio: float  # Mean of fold.overfitting_ratio values
+    outsample_sharpe: float  # optimise: stitched track; fixed: mean of folds
+    insample_return: float  # fixed: full-sample return; optimise: NaN
+    outsample_return: float  # optimise: stitched track; fixed: mean of folds
+    median_oos_is_sharpe_ratio: float  # median over valid folds with train > 0
 
     # Statistical inference (Bailey & López de Prado 2012)
     sharpe_se: float  # Mertens (2002) standard error of the in-sample Sharpe
@@ -1101,6 +1104,20 @@ class ValidationReport:
     # In-memory only — the manifest is persisted to its own file, never into
     # validation_report.json.
     trial_set_manifest: dict[str, Any] | None = None
+
+    # -- Walk-forward mode ------------------------------------------------
+    mode: str = "fixed"  # "optimise" | "fixed"
+    status: str = "ok"  # "ok" | "no_track"
+    returns_basis: str = "in_sample"  # basis of psr and dsr
+    grid: list[dict[str, Any]] | None = None  # points evaluated
+    grid_sha256: str | None = None
+    n_wfo_configs: int | None = None
+    parameter_stability: list[dict[str, Any]] = field(default_factory=list)
+    outsample_sortino: float | None = None
+    outsample_max_drawdown: float | None = None
+    oos_series: pd.DataFrame | None = None  # columns: return, equity
+    n_folds_requested: int | None = None
+    n_folds_valid: int | None = None
 
 
 @dataclass

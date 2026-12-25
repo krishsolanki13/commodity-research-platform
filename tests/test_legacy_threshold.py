@@ -360,6 +360,7 @@ def test_validate_marks_the_tested_configuration_legacy_by_value(
         {**_PARAMS, "signal_threshold": 0.0},
         n_splits=2,
         embargo_bars=10,
+        mode="fixed",
     )
     band = validator.validate(
         "gold",
@@ -367,6 +368,7 @@ def test_validate_marks_the_tested_configuration_legacy_by_value(
         {**_PARAMS, "signal_threshold": 1.5},
         n_splits=2,
         embargo_bars=10,
+        mode="fixed",
     )
     assert zero.n_trials_legacy == 0
     assert band.n_trials_legacy == 1
