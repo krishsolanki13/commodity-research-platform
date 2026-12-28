@@ -1,7 +1,8 @@
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { describe, test, expect, vi } from 'vitest'
+import { beforeAll, describe, test, expect, vi } from 'vitest'
 import { ParamForm } from '@/components/inputs/ParamForm'
+import { strategyCatalogFixture } from '../../mocks/fixtures/strategies'
 import type { components } from '@/api/schema'
 
 type ParamSpec = components['schemas']['ParamSpec']
@@ -53,10 +54,18 @@ const mixedSchema: ParamSpec[] = [
   },
 ]
 
+const spreadStrategy = strategyCatalogFixture.strategies.find((s) => s.name === 'wti_brent_spread')!
+
 const defaultValues = { fast_period: 50, slow_period: 200 }
 const mixedValues = { fast_period: 50, signal_threshold: 0.0, use_filter: false }
 
 describe('ParamForm', () => {
+  beforeAll(() => {
+    // Radix Select scrolls the open list; jsdom has no layout
+    Element.prototype.scrollIntoView = vi.fn()
+    Element.prototype.hasPointerCapture = vi.fn(() => false)
+  })
+
   test('renders correct field types for int/float/bool params', () => {
     render(<ParamForm schema={mixedSchema} values={mixedValues} onChange={vi.fn()} />)
     expect(screen.getByText('fast_period')).toBeInTheDocument()
@@ -105,5 +114,90 @@ describe('ParamForm', () => {
 
     await userEvent.click(screen.getByRole('button', { name: 'Reset fast_period to default' }))
     expect(fastInput).toHaveValue(50)
+  })
+
+  // Input: a catalog parameter with choices; before, it was a free text field
+  test('a parameter with choices is a select with exactly those options', async () => {
+    const onChange = vi.fn()
+    render(
+      <ParamForm
+        schema={spreadStrategy.params_schema}
+        values={spreadStrategy.default_params}
+        onChange={onChange}
+      />
+    )
+    const gate = screen.getByRole('combobox', { name: /ADF on the 1:1 spread/i })
+    expect(gate).toHaveAttribute('id', 'gate')
+    expect(gate).toHaveTextContent('expanding')
+
+    gate.focus()
+    await userEvent.keyboard('{Enter}')
+    expect(screen.getAllByRole('option').map((o) => o.textContent)).toEqual(['expanding', 'none'])
+
+    await userEvent.click(screen.getByRole('option', { name: 'none' }))
+    await waitFor(() =>
+      expect(onChange).toHaveBeenCalledWith({ ...spreadStrategy.default_params, gate: 'none' })
+    )
+  })
+
+  // Input: a link from before a parameter existed; without the default the form stays invalid
+  // and reports no edit at all
+  test('a missing parameter takes its default and an unknown one is dropped', async () => {
+    const onChange = vi.fn()
+    render(
+      <ParamForm
+        schema={emaCrossoverSchema}
+        values={{ fast_period: 20, signal_threshold: 0.5 }}
+        onChange={onChange}
+      />
+    )
+    expect(screen.getAllByRole('spinbutton')[1]).toHaveValue(200)
+    await waitFor(() =>
+      expect(onChange).toHaveBeenCalledWith({ fast_period: 20, slow_period: 200 })
+    )
+  })
+
+  // Input: values for the next strategy while the form still holds the previous one
+  test('a change of strategy never reports the parameters of the previous one', async () => {
+    const onChange = vi.fn()
+    const { rerender } = render(
+      <ParamForm schema={emaCrossoverSchema} values={defaultValues} onChange={onChange} />
+    )
+    rerender(
+      <ParamForm
+        schema={spreadStrategy.params_schema}
+        values={spreadStrategy.default_params}
+        onChange={onChange}
+      />
+    )
+    await waitFor(() => expect(screen.getByRole('combobox')).toHaveTextContent('expanding'))
+    expect(onChange).not.toHaveBeenCalled()
+  })
+
+  // Input: the parent sets fast_period from 50 to 20; before, the form answered with its old 50
+  test('values set from outside are shown and not overwritten', async () => {
+    const onChange = vi.fn()
+    const { rerender } = render(
+      <ParamForm schema={emaCrossoverSchema} values={defaultValues} onChange={onChange} />
+    )
+    const fast = screen.getAllByRole('spinbutton')[0]
+    await userEvent.click(fast)
+    await userEvent.tab()
+    rerender(
+      <ParamForm
+        schema={emaCrossoverSchema}
+        values={{ ...defaultValues, fast_period: 20 }}
+        onChange={onChange}
+      />
+    )
+    await waitFor(() => expect(fast).toHaveValue(20))
+    expect(onChange).not.toHaveBeenCalled()
+  })
+
+  // Input: the catalog has not loaded yet
+  test('an empty schema reports nothing', () => {
+    const onChange = vi.fn()
+    render(<ParamForm schema={[]} values={defaultValues} onChange={onChange} />)
+    expect(onChange).not.toHaveBeenCalled()
   })
 })

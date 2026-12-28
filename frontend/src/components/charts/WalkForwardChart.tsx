@@ -1,5 +1,6 @@
 /**
- * WalkForwardChart — grouped bar chart of IS vs OOS Sharpe per walk-forward fold.
+ * WalkForwardChart — grouped bar chart of the Sharpe of both windows of each fold.
+ * A window without a Sharpe has no bar.
  *
  * Architecture (F12 ChartFrame inner pattern):
  *   WalkForwardChart (outer) — renders ChartFrame, calls useChartTheme()
@@ -19,15 +20,22 @@ interface WalkForwardChartProps {
     is_sharpe: number | null
     oos_sharpe: number | null
   }>
+  /** Legend names of the two windows. */
+  names?: { train: string; test: string }
+  title?: string
   loading?: boolean
 }
 
+const DEFAULT_NAMES = { train: 'Train Sharpe', test: 'Test Sharpe' }
+
 interface InnerProps {
   folds: WalkForwardChartProps['folds']
+  trainName: string
+  testName: string
   theme: EChartsTheme
 }
 
-function WalkForwardInner({ folds, theme }: InnerProps) {
+function WalkForwardInner({ folds, trainName, testName, theme }: InnerProps) {
   const containerRef = useRef<HTMLDivElement>(null)
   const ctx = useChartFrame()
 
@@ -81,24 +89,24 @@ function WalkForwardInner({ folds, theme }: InnerProps) {
           fontFamily: theme.monoFont,
           fontSize: 12,
         },
-        formatter: (params: Array<{ marker: string; seriesName: string; value: number | null }>) =>
+        formatter: (params: Array<{ marker: string; seriesName: string; value?: number | null }>) =>
           params
             .map(
               (p) =>
                 `${p.marker}${p.seriesName}&nbsp;&nbsp;<b>${
-                  p.value !== null ? dec(p.value, 2) : '—'
+                  p.value != null ? dec(p.value, 2) : '—'
                 }</b>`
             )
             .join('<br>'),
       },
       series: [
         {
-          name: 'IS Sharpe',
+          name: trainName,
           type: 'bar',
           color: amberColor,
           barGap: '20%',
           data: folds.map((f) => ({
-            value: f.is_sharpe ?? 0,
+            value: f.is_sharpe,
             itemStyle:
               f.is_sharpe !== null && f.is_sharpe < 0
                 ? {
@@ -121,11 +129,11 @@ function WalkForwardInner({ folds, theme }: InnerProps) {
           },
         },
         {
-          name: 'OOS Sharpe',
+          name: testName,
           type: 'bar',
           color: infoColor,
           data: folds.map((f) => ({
-            value: f.oos_sharpe ?? 0,
+            value: f.oos_sharpe,
             itemStyle:
               f.oos_sharpe !== null && f.oos_sharpe < 0
                 ? {
@@ -150,16 +158,21 @@ function WalkForwardInner({ folds, theme }: InnerProps) {
       globalThis.removeEventListener('resize', handleResize)
       chart.dispose()
     }
-  }, [folds, theme, ctx])
+  }, [folds, trainName, testName, theme, ctx])
 
   return <div ref={containerRef} style={{ width: '100%', height: '100%' }} />
 }
 
-export function WalkForwardChart({ folds, loading }: WalkForwardChartProps) {
+export function WalkForwardChart({
+  folds,
+  names = DEFAULT_NAMES,
+  title = 'Walk-Forward Folds',
+  loading,
+}: WalkForwardChartProps) {
   const theme = useChartTheme()
   return (
-    <ChartFrame title="Walk-Forward Folds" height={280} loading={loading}>
-      <WalkForwardInner folds={folds} theme={theme} />
+    <ChartFrame title={title} height={280} loading={loading}>
+      <WalkForwardInner folds={folds} trainName={names.train} testName={names.test} theme={theme} />
     </ChartFrame>
   )
 }

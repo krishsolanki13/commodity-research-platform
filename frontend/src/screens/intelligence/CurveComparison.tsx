@@ -5,6 +5,7 @@ import { RegimeComparisonTable } from '@/components/data/RegimeComparisonTable'
 import { EmptyState } from '@/components/layout/EmptyState'
 import { CompareConfigPanel, compareSchema } from '@/features/intelligence/CompareConfigPanel'
 import { displayName } from '@/lib/commodity'
+import { hasValidChain } from '@/lib/curve'
 import { useUrlState } from '@/lib/useUrlState'
 import { Panel } from '@/ui/Panel'
 
@@ -22,6 +23,7 @@ export function CurveComparison() {
     .filter((snapshot): snapshot is AssetSnapshotWithLabel => snapshot.snapshot !== undefined)
 
   const loadingAny = results.some((result) => result.isLoading)
+  const curves = assetSnapshots.filter(({ snapshot }) => hasValidChain(snapshot))
 
   return (
     <div className="flex h-full overflow-hidden">
@@ -48,11 +50,15 @@ export function CurveComparison() {
           <>
             <Panel title={`Normalized Forward Curves (${assetList.length} assets)`}>
               <CurveComparisonChart
-                snapshots={assetSnapshots}
+                snapshots={curves}
                 height={350}
                 loading={loadingAny && assetSnapshots.length === 0}
                 empty={
-                  assetSnapshots.length === 0 ? { message: 'No curve data loaded yet.' } : undefined
+                  assetSnapshots.length === 0
+                    ? { message: 'No curve data loaded yet.' }
+                    : curves.length === 0
+                      ? { message: 'None of the chosen assets has a valid futures curve.' }
+                      : undefined
                 }
               />
             </Panel>

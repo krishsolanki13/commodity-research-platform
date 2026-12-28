@@ -16,10 +16,11 @@ import { echarts } from '@/lib/echarts-setup'
 import { ChartFrame, useChartFrame } from '@/components/charts/ChartFrame'
 import { resolveCssVar, toRgba, useChartTheme, type EChartsTheme } from '@/lib/chart-theme'
 import { displayName } from '@/lib/commodity'
+import { NOT_RECORDED } from '@/lib/evidence'
 import { pct } from '@/lib/fmt'
 
 interface ContributionToRiskChartProps {
-  data: Record<string, number> // asset_contribution_to_vol_pct — fractions summing ~1.0
+  data: Record<string, number> // asset_contribution_to_vol_pct — fractions summing ~1.0, may be negative
   loading?: boolean
 }
 
@@ -46,8 +47,8 @@ function ContributionToRiskInner({ data, theme }: InnerProps) {
       backgroundColor: 'transparent',
       grid: { left: 110, right: 80, top: '5%', bottom: '5%' },
       xAxis: {
+        // No minimum: an asset that offsets the others has a negative contribution
         type: 'value' as const,
-        min: 0,
         axisLabel: {
           formatter: (v: number) => pct(v, 1),
           color: theme.secondaryText,
@@ -90,7 +91,8 @@ function ContributionToRiskInner({ data, theme }: InnerProps) {
         {
           type: 'bar' as const,
           data: assets.map((a) => ({
-            value: data[a] ?? 0,
+            value: data[a],
+            label: { position: data[a] < 0 ? ('left' as const) : ('right' as const) },
             itemStyle: {
               // Match AssetRiskBarChart: --loss-900a alpha is 0.12 + borderWidth 1
               color: toRgba(infoColor, 0.12),
@@ -100,7 +102,6 @@ function ContributionToRiskInner({ data, theme }: InnerProps) {
           })),
           label: {
             show: true,
-            position: 'right' as const,
             formatter: (p: unknown) => pct((p as { value: number }).value, 1),
             color: theme.secondaryText,
             fontFamily: theme.monoFont,
@@ -125,7 +126,12 @@ function ContributionToRiskInner({ data, theme }: InnerProps) {
 export function ContributionToRiskChart({ data, loading }: ContributionToRiskChartProps) {
   const theme = useChartTheme()
   return (
-    <ChartFrame title="Vol Contribution by Asset" height={220} loading={loading}>
+    <ChartFrame
+      title="Vol Contribution by Asset"
+      height={220}
+      loading={loading}
+      empty={!loading && Object.keys(data).length === 0 ? { message: NOT_RECORDED } : undefined}
+    >
       <ContributionToRiskInner data={data} theme={theme} />
     </ChartFrame>
   )

@@ -5,9 +5,11 @@ import { SignalOverlayChart } from '@/components/charts/SignalOverlayChart'
 import { RegimeContextChip } from '@/features/intelligence/RegimeContextChip'
 import { ICDecayChart } from '@/components/charts/ICDecayChart'
 import { ICRollingChart } from '@/components/charts/ICRollingChart'
-import { MetricGrid } from '@/components/data/MetricGrid'
+import { BlockIcirStat } from '@/components/data/BlockIcirStat'
+import { MetricStat } from '@/components/data/MetricStat'
 import { FeatureSpecTable } from '@/components/data/FeatureSpecTable'
-import type { MetricStatProps } from '@/components/data/MetricStat'
+import { AdfTable } from '@/features/research/AdfTable'
+import { evaluatedPeriod, validCurveText } from '@/lib/evidence'
 import type { components } from '@/api/schema'
 type FeatureComputeResponse = components['schemas']['FeatureComputeResponse']
 type SignalGenerateResponse = components['schemas']['SignalGenerateResponse']
@@ -76,20 +78,11 @@ export function WorkbenchEvidenceCanvas({
     )
   }
 
-  const evalData = evaluationResult.evaluation.evaluation
-
-  const metrics: MetricStatProps[] = [
-    { label: 'IC', value: evalData.ic, format: 'ic' },
-    { label: 'ICIR', value: evalData.icir, format: 'ic' },
-    { label: 'TURNOVER', value: evalData.turnover, format: 'percent' },
-    {
-      label: 'EVAL WINDOW',
-      value: evalData.evaluation_window,
-      format: 'integer',
-      tone: 'neutral',
-      hint: 'bars',
-    },
-  ]
+  const {
+    evaluation: evalData,
+    adf_table: adfTable,
+    carry_chain: carryChain,
+  } = evaluationResult.evaluation
 
   const priceSeries = ohlcv?.data
   const hasPriceOhlcv = !!(
@@ -125,7 +118,24 @@ export function WorkbenchEvidenceCanvas({
           />
 
           <div className="flex flex-col gap-4">
-            <MetricGrid metrics={metrics} columns={4} className="w-full" />
+            <div className="grid w-full grid-cols-5 gap-4">
+              <MetricStat label="IC" value={evalData.ic} format="ic" />
+              <MetricStat label="RANK IC" value={evalData.rank_ic} format="ic" tone="neutral" />
+              <BlockIcirStat evaluation={evalData} />
+              <MetricStat label="TURNOVER" value={evalData.turnover} format="percent" />
+              <MetricStat
+                label="EVAL WINDOW"
+                value={evalData.evaluation_window}
+                format="integer"
+                tone="neutral"
+                hint="bars"
+              />
+            </div>
+            <p className="font-mono text-xs text-text-secondary">
+              Evaluated on {evaluatedPeriod(evalData)}
+              {carryChain && `; ${validCurveText(carryChain)}`}
+            </p>
+            {adfTable && <AdfTable rows={adfTable} />}
             <ICDecayChart decay={evalData.decay} height={220} title="IC Decay" />
             <ICRollingChart
               ic={icSeries}

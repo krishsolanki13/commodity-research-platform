@@ -200,6 +200,24 @@ describe('ResearchWorkbenchScreen', () => {
     expect(screen.queryByText(/Config changed — click Evaluate/i)).not.toBeInTheDocument()
   })
 
+  // Input: an evaluation for 50/200 and then a fast period of 40; before, the old evaluation
+  // went to the backtest together with the new parameters
+  it('locks the backtest again when a parameter changes after the evaluation', async () => {
+    const user = userEvent.setup()
+    render(<Wrapper initialEntry={emaUrl} />)
+    const evaluate = await screen.findByRole('button', { name: /Evaluate signal/i })
+    await waitFor(() => expect(evaluate).toBeEnabled())
+    await user.click(evaluate)
+    expect(await screen.findByText(/signal likely noise/i)).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: /Modify signal/i }))
+    const fastInput = screen.getAllByRole('spinbutton')[0]
+    await user.clear(fastInput)
+    await user.type(fastInput, '40')
+    await user.tab()
+    expect(await screen.findByText(/evaluate this signal to unlock/i)).toBeInTheDocument()
+  })
+
   it('?asset=gold in URL pre-selects Gold in AssetSelector', async () => {
     render(<Wrapper initialEntry="/research?asset=gold" />)
     await waitFor(

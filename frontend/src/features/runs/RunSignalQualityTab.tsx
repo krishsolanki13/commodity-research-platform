@@ -4,9 +4,11 @@
 import { useRunDetail, useRollingIC } from '@/api/hooks'
 import { ICDecayChart } from '@/components/charts/ICDecayChart'
 import { ICRollingChart } from '@/components/charts/ICRollingChart'
+import { BlockIcirStat } from '@/components/data/BlockIcirStat'
 import { MetricStat } from '@/components/data/MetricStat'
 import { ErrorState } from '@/components/layout/ErrorState'
 import { LoadingSkeleton } from '@/components/layout/LoadingSkeleton'
+import { evaluatedPeriod, NOT_RECORDED } from '@/lib/evidence'
 import { Panel } from '@/ui/Panel'
 import type { components } from '@/api/schema'
 
@@ -42,8 +44,7 @@ export function RunSignalQualityTab({ runId }: RunSignalQualityTabProps) {
 
   const evaluation = run?.signal_evaluation
 
-  // STATE A — IC Gate override / no evaluation recorded (backend gap: POST
-  // /api/backtest/run does not yet persist signal_evaluation for all launches)
+  // STATE A — no evaluation in the record, e.g. a launch past the IC gate
   if (evaluation === null || evaluation === undefined) {
     return (
       <Panel title="Signal Quality">
@@ -78,14 +79,24 @@ export function RunSignalQualityTab({ runId }: RunSignalQualityTabProps) {
 
   return (
     <div className="flex flex-col gap-6">
-      <div className="grid w-full grid-cols-3 gap-4">
+      <div className="grid w-full grid-cols-4 gap-4">
         <div className="gap-0.5 flex flex-col">
           <MetricStat label="IC" value={evaluation.ic} format="ic" tone="auto" />
           {icBand && <span className="pl-0 font-mono text-xs text-text-secondary">{icBand}</span>}
         </div>
-        <MetricStat label="ICIR" value={evaluation.icir} format="ic" tone="neutral" />
+        <MetricStat
+          label="RANK IC"
+          value={evaluation.rank_ic}
+          format="ic"
+          tone="neutral"
+          emptyText={NOT_RECORDED}
+        />
+        <BlockIcirStat evaluation={evaluation} />
         <MetricStat label="TURNOVER" value={evaluation.turnover} format="percent" tone="neutral" />
       </div>
+      <p className="font-mono text-xs text-text-secondary">
+        Evaluation window: {evaluatedPeriod(evaluation)}
+      </p>
 
       <ICDecayChart decay={evaluation.decay} height={250} title="IC Decay at Horizons" />
 

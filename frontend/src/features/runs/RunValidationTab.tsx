@@ -1,21 +1,24 @@
 /**
- * RunValidationTab — launch walk-forward validation and render report.
+ * RunValidationTab — launch a validation of the strategy of a run and show its report.
  *
- * Pre-launch: grid-cols-2 (FuturesCurve / StrategyBuilder pattern).
- * Post-launch: full-width results column (chart + table need full width).
- * Padding inherited from RunDetail (same as RunSignalQualityTab — no extra pad).
+ * Two questions: does choosing parameters on the past work on the bars after it (walk-forward
+ * optimisation, the default), and are fixed parameters stable over time.
  *
- * Corrections vs draft assumptions:
- *   - Launch response uses validation_run_id (Inc1)
- *   - Folds use WalkForwardFoldResponse: split.fold_idx, train_sharpe, test_sharpe
- *   - Summary uses ValidationReportResponse flat insample_/outsample_ fields
+ * Pre-launch: two columns. Post-launch: one full-width column for charts and tables.
  */
 import { useState } from 'react'
 import { useValidationLaunch } from '@/api/hooks/useValidationLaunch'
 import { useValidationStatus } from '@/api/hooks/useValidationStatus'
 import { useValidationReport } from '@/api/hooks/useValidationReport'
-import { WalkForwardChart } from '@/components/charts/WalkForwardChart'
-import { ValidationSummaryTable } from '@/features/runs/ValidationSummaryTable'
+import { ValidationReportView } from '@/features/runs/ValidationReportView'
+import {
+  LAUNCH_LABEL,
+  MODE_LABEL,
+  MODE_TEXT,
+  type ValidationMode,
+} from '@/features/runs/validationWords'
+import { cn } from '@/lib/cn'
+import { RequestError } from '@/components/layout/RequestError'
 import { Panel } from '@/ui/Panel'
 import { Button } from '@/ui/button'
 import { NumberInput } from '@/ui/NumberInput'
@@ -30,6 +33,7 @@ interface RunValidationTabProps {
 
 export function RunValidationTab({ asset, strategyName, parameters }: RunValidationTabProps) {
   const [validationId, setValidationId] = useState<string | null>(null)
+  const [mode, setMode] = useState<ValidationMode>('optimise')
   const [nSplits, setNSplits] = useState(5)
   const [embargoBars, setEmbargoBars] = useState(10)
 
@@ -49,20 +53,14 @@ export function RunValidationTab({ asset, strategyName, parameters }: RunValidat
         parameters,
         n_splits: nSplits,
         embargo_bars: embargoBars,
+        mode,
+        grid: null,
       },
       {
         onSuccess: (data) => setValidationId(data.validation_run_id),
       }
     )
   }
-
-  // Map WalkForwardFoldResponse → WalkForwardChart fold shape
-  const folds =
-    report?.folds.map((f) => ({
-      fold: f.split.fold_idx,
-      is_sharpe: f.train_sharpe,
-      oos_sharpe: f.test_sharpe,
-    })) ?? []
 
   if (validationId === null) {
     return (
@@ -95,6 +93,30 @@ export function RunValidationTab({ asset, strategyName, parameters }: RunValidat
                   </p>
                 </div>
               )}
+              <div className="gap-1.5 flex flex-col">
+                <span className="text-xs font-medium uppercase tracking-wide text-text-secondary">
+                  Mode
+                </span>
+                <div className="flex w-full overflow-hidden rounded-sm border border-border-strong">
+                  {(['optimise', 'fixed'] as const).map((option) => (
+                    <button
+                      key={option}
+                      type="button"
+                      aria-pressed={mode === option}
+                      onClick={() => setMode(option)}
+                      className={cn(
+                        'flex-1 border-r border-border-strong px-2 py-1 font-mono text-xs last:border-r-0',
+                        'transition-colors duration-fast',
+                        mode === option
+                          ? 'bg-accent font-medium text-bg-app'
+                          : 'bg-bg-app text-text-secondary hover:bg-bg-hover hover:text-text-primary'
+                      )}
+                    >
+                      {MODE_LABEL[option]}
+                    </button>
+                  ))}
+                </div>
+              </div>
               <div className="flex flex-col gap-1">
                 <label className="text-sm text-text-secondary">Walk-forward splits</label>
                 <NumberInput
@@ -132,12 +154,10 @@ export function RunValidationTab({ asset, strategyName, parameters }: RunValidat
                 className="w-full"
                 loading={launch.isPending}
               >
-                {launch.isPending ? 'Launching…' : 'Launch Walk-Forward Validation'}
+                {launch.isPending ? 'Launching…' : LAUNCH_LABEL[mode]}
               </Button>
-              <p className="text-xs text-text-secondary">
-                Launch walk-forward validation to compare in-sample vs out-of-sample Sharpe across
-                folds.
-              </p>
+              <RequestError error={launch.error} />
+              <p className="text-xs text-text-secondary">{MODE_TEXT[mode]}</p>
             </div>
           </Panel>
         </div>
@@ -148,8 +168,20 @@ export function RunValidationTab({ asset, strategyName, parameters }: RunValidat
   // Post-launch — full-width results
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto">
+      <button
+        type="button"
+        onClick={() => setValidationId(null)}
+        className="w-fit text-xs text-text-accent hover:underline"
+      >
+        Change settings
+      </button>
+
       {isPolling && (
-        <p className="text-sm text-text-secondary">Running validation ({nSplits} folds)…</p>
+        <p className="text-sm text-text-secondary">
+          Running validation ({nSplits} folds)…
+          {status.total != null &&
+            ` ${status.completed ?? 0} of ${status.total} training evaluations`}
+        </p>
       )}
 
       {status?.status === 'failed' && (
@@ -159,12 +191,7 @@ export function RunValidationTab({ asset, strategyName, parameters }: RunValidat
         </p>
       )}
 
-      {report && (
-        <>
-          <WalkForwardChart folds={folds} />
-          <ValidationSummaryTable report={report} />
-        </>
-      )}
+      {report && <ValidationReportView report={report} />}
     </div>
   )
 }

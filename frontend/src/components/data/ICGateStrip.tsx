@@ -1,6 +1,7 @@
 import type { components } from '@/api/schema'
 import { fmt } from '@/lib/fmt'
 import { cn } from '@/lib/cn'
+import { BlockIcirStat } from '@/components/data/BlockIcirStat'
 import { Button } from '@/ui/button'
 import { LoadingSkeleton } from '@/components/layout/LoadingSkeleton'
 
@@ -91,7 +92,7 @@ export function ICGateStrip({
         <span className="text-xs text-text-secondary">{getThresholdText(band)}</span>
       </div>
 
-      {/* Center: IC + ICIR hero metrics */}
+      {/* Center: IC, the metric of the gate, and the block ICIR beside it */}
       <div className="flex gap-8">
         <div className="gap-0.5 flex flex-col items-center">
           <span className="text-xs text-text-secondary">IC</span>
@@ -99,12 +100,7 @@ export function ICGateStrip({
             {evaluation?.ic != null ? fmt.ic(evaluation.ic) : '—'}
           </span>
         </div>
-        <div className="gap-0.5 flex flex-col items-center">
-          <span className="text-xs text-text-secondary">ICIR</span>
-          <span style={{ color: bandColor }} className="font-mono text-metric">
-            {evaluation?.icir != null ? fmt.ic(evaluation.icir) : '—'}
-          </span>
-        </div>
+        <BlockIcirStat evaluation={evaluation} className="items-center" />
       </div>
 
       {/* Right: actions */}

@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { DEFAULT_TARGET_ANNUAL_VOL } from '@/lib/sizing'
 
 /** Same defaults as Research Workbench (`WorkbenchConfigRail`). */
 export const PORTFOLIO_DEFAULT_FROM_DATE = '2015-01-01'
@@ -11,6 +12,7 @@ export const portfolioUrlSchema = z.object({
     .enum(['fixed_notional', 'volatility_scaled'])
     .default('fixed_notional'),
   initial_capital: z.coerce.number().default(1_000_000),
+  target_annual_vol: z.coerce.number().default(DEFAULT_TARGET_ANNUAL_VOL),
   from_date: z.string().optional(),
   to_date: z.string().optional(),
 })
@@ -20,6 +22,7 @@ export const portfolioUrlDefaults: z.infer<typeof portfolioUrlSchema> = {
   strategy: 'ema_crossover',
   sizing_method: 'fixed_notional',
   initial_capital: 1_000_000,
+  target_annual_vol: DEFAULT_TARGET_ANNUAL_VOL,
   from_date: PORTFOLIO_DEFAULT_FROM_DATE,
   to_date: PORTFOLIO_DEFAULT_TO_DATE,
 }

@@ -5,7 +5,10 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { PortfolioAnalytics } from '@/screens/portfolio/PortfolioAnalytics'
 import { PORTFOLIO_DEFAULT_FROM_DATE } from '@/features/portfolio/portfolioUrlState'
+import { http, HttpResponse, delay } from 'msw'
+import { server } from '../setup'
 import { MOCK_PORTFOLIO_RUN_ID } from '../mocks/fixtures/portfolio'
+import { strategyCatalogFixture } from '../mocks/fixtures/strategies'
 
 function createTestQueryClient() {
   return new QueryClient({
@@ -105,5 +108,57 @@ describe('PortfolioAnalytics screen', () => {
     render(<Wrapper initialPath={`/portfolio?run_id=${MOCK_PORTFOLIO_RUN_ID}`} />)
     await waitFor(() => screen.getByText(/rolling correlations/i), { timeout: 5000 })
     expect(screen.getByText(/rolling correlations/i)).toBeInTheDocument()
+  })
+})
+
+describe('PortfolioAnalytics launch request', () => {
+  beforeEach(() => {
+    localStorage.clear()
+  })
+
+  // Input: strategies the old table in the screen did not know, or knew with removed names
+  it.each(['momentum', 'rsi_reversion', 'cot_positioning'])(
+    'sends the catalog defaults of %s',
+    async (strategy) => {
+      const user = userEvent.setup()
+      let body: Record<string, unknown> | null = null
+      server.use(
+        http.post('http://localhost:8000/api/portfolio/run', async ({ request }) => {
+          body = (await request.json()) as Record<string, unknown>
+          return HttpResponse.json({ run_id: 'poll_x', status: 'queued' }, { status: 202 })
+        })
+      )
+      render(<Wrapper initialPath={`/portfolio?strategy=${strategy}`} />)
+      const launch = screen.getByRole('button', { name: /launch portfolio backtest/i })
+      await waitFor(() => expect(launch).toBeEnabled())
+      await user.click(launch)
+      await waitFor(() => expect(body).not.toBeNull())
+      expect(body).toMatchObject({
+        params: strategyCatalogFixture.strategies.find((s) => s.name === strategy)!.default_params,
+        target_annual_vol: 0.01,
+      })
+      expect(body).not.toHaveProperty('signal_threshold')
+    }
+  )
+
+  // Input: the catalog has not answered; a launch now would send no parameters
+  it('cannot launch before the catalog is loaded', () => {
+    server.use(
+      http.get('http://localhost:8000/api/strategies', async () => {
+        await delay('infinite')
+        return HttpResponse.json(strategyCatalogFixture)
+      })
+    )
+    render(<Wrapper />)
+    expect(screen.getByRole('button', { name: /launch portfolio backtest/i })).toBeDisabled()
+  })
+
+  it('shows the target volatility for volatility scaling only', async () => {
+    const user = userEvent.setup()
+    render(<Wrapper />)
+    expect(screen.queryByLabelText(/target annual volatility/i)).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Vol Scaled' }))
+    expect(screen.getByLabelText(/target annual volatility/i)).toHaveValue(0.01)
+    expect(screen.getByText('1% a year per asset')).toBeInTheDocument()
   })
 })

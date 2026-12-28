@@ -1,7 +1,10 @@
 import { render, screen, waitFor, fireEvent } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { http, HttpResponse } from 'msw'
 import { describe, it, expect } from 'vitest'
+import { server } from '../setup'
+import { goldCurveSnapshotFixture } from '../mocks/fixtures/curve'
 import { FuturesCurve } from '@/screens/intelligence/FuturesCurve'
 
 // MSW handlers (curveHandlers) are registered globally in tests/setup.ts
@@ -72,5 +75,51 @@ describe('FuturesCurve screen (S9)', () => {
     renderScreen('/intelligence?asset=gold&n_contracts=6&lookback=3Y')
     await waitFor(() => screen.getByText(/gold/i), { timeout: 5000 })
     expect(screen.queryByRole('button', { name: /use latest available date/i })).not.toBeNull()
+  })
+
+  // Input: the answer for a date whose front contract has no recent price
+  it('explains a date without a valid curve and shows no numbers', async () => {
+    server.use(
+      http.get('http://localhost:8000/api/curves/gold/snapshot', () =>
+        HttpResponse.json({
+          ...goldCurveSnapshotFixture,
+          observation_date: '2026-06-04',
+          date: '2026-06-04',
+          chain_status: 'no_valid_chain',
+          reason: 'front_stale',
+          first_valid_date: '2024-09-27',
+          last_valid_date: '2026-07-15',
+          regime: null,
+          front_price: null,
+          back_price: null,
+          n_contracts: 0,
+          annualized_slope_pct: null,
+          roll_yield_annualized: null,
+          basis: null,
+          basis_pct: null,
+          points: [],
+        })
+      )
+    )
+    renderScreen('/intelligence?asset=gold&observation_date=2026-06-04')
+    fireEvent.click(await screen.findByText('View Curve'))
+
+    expect(await screen.findByText('No valid curve on 2026-06-04')).toBeInTheDocument()
+    expect(
+      screen.getByText(
+        'The front contract has no recent price. ' +
+          'Valid curves lie between 2024-09-27 and 2026-07-15.'
+      )
+    ).toBeInTheDocument()
+    expect(screen.queryByText('Front Price')).not.toBeInTheDocument()
+    expect(screen.queryByText('Contract Inventory')).not.toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.getByText('Term Structure History')).toBeInTheDocument()
+  })
+
+  it('says on how many dates of the history the curve was valid', async () => {
+    renderScreen('/intelligence?asset=gold')
+    fireEvent.click(await screen.findByText('View Curve'))
+    expect(await screen.findByText(/valid curve on 10 of 10 dates/)).toBeInTheDocument()
   })
 })

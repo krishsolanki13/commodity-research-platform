@@ -1,5 +1,7 @@
-import { useEIAData } from '@/api/hooks'
+import { useAltDataCoverage, useEIAData } from '@/api/hooks'
 import { EIAInventoryChart } from '@/components/charts/EIAInventoryChart'
+import { PROXY_TEXT } from '@/features/system/AltDataCoverageTable'
+import { displayName } from '@/lib/commodity'
 
 interface EIADataPanelProps {
   asset: string | null
@@ -7,6 +9,8 @@ interface EIADataPanelProps {
 
 export function EIADataPanel({ asset }: EIADataPanelProps) {
   const { data: eia, isLoading } = useEIAData(asset)
+  const { data: coverage } = useAltDataCoverage('eia')
+  const isProxy = coverage?.assets.some((row) => row.asset === asset && row.proxy) ?? false
 
   if (!asset) return null
 
@@ -36,5 +40,14 @@ export function EIADataPanel({ asset }: EIADataPanelProps) {
     )
   }
 
-  return <EIAInventoryChart records={eia.records} />
+  return (
+    <div className="flex flex-col gap-2">
+      {isProxy && (
+        <p className="font-mono text-xs text-warn">
+          {displayName(asset)} {PROXY_TEXT}
+        </p>
+      )}
+      <EIAInventoryChart records={eia.records} />
+    </div>
+  )
 }

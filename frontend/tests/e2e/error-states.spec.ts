@@ -22,7 +22,7 @@ test.describe('Error states', () => {
     await expect(rows.first().or(empty)).toBeVisible({ timeout: 20_000 })
   })
 
-  test('COT Positioning on Brent: flat result, no 500 error', async ({ page }) => {
+  test('COT Positioning on Brent: evaluates on its own reports, no 500 error', async ({ page }) => {
     test.setTimeout(120_000)
     const params = encodeURIComponent(JSON.stringify({ upper_pct: 80.0, lower_pct: 20.0 }))
     await page.goto(`/research?asset=brent&strategy=cot_positioning&params=${params}`)

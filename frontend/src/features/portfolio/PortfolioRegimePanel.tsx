@@ -18,11 +18,16 @@ import { qk } from '@/api/queryKeys'
 import { RegimeBreakdownChart } from '@/components/charts/RegimeBreakdownChart'
 import { displayName } from '@/lib/commodity'
 import { pct } from '@/lib/fmt'
+import { regimeText } from '@/lib/regime'
 import { Button } from '@/ui/button'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/ui/tooltip'
 import type { components } from '@/api/schema'
 
-type RegimeAttributionResponse = components['schemas']['RegimeAttributionResponse']
+/** The part of an attribution answer that this panel shows. */
+type RegimeView = Pick<
+  components['schemas']['RegimeAttributionResponse'],
+  'regime_metrics' | 'regime_coverage' | 'total_days_with_regime' | 'total_days_in_run'
+>
 
 const PORTFOLIO_KEY = '__portfolio__'
 
@@ -36,10 +41,6 @@ const REGIME_TEXT_CLASS: Record<string, string> = {
   contango: 'text-warn',
   backwardation: 'text-gain',
   flat: 'text-text-secondary',
-}
-
-function capitalize(s: string): string {
-  return s.length === 0 ? s : s[0].toUpperCase() + s.slice(1)
 }
 
 export function PortfolioRegimePanel({ runId, assetRunIds }: PortfolioRegimePanelProps) {
@@ -92,14 +93,9 @@ export function PortfolioRegimePanel({ runId, assetRunIds }: PortfolioRegimePane
     isPortfolio && (jobStatus?.status === 'complete' || !!cachedResult) ? jobId : null
   )
 
-  const chartData: RegimeAttributionResponse | null = useMemo(() => {
+  const chartData: RegimeView | null = useMemo(() => {
     if (isPortfolio && portfolioData?.portfolio_regime_metrics) {
       return {
-        run_id: portfolioData.portfolio_run_id,
-        asset: 'portfolio',
-        strategy_name: '',
-        n_contracts: 4,
-        computation_date: portfolioData.computation_date ?? '',
         regime_metrics: portfolioData.portfolio_regime_metrics,
         regime_coverage: Object.fromEntries(
           Object.entries(portfolioData.portfolio_regime_metrics).map(([k, v]) => [
@@ -107,7 +103,6 @@ export function PortfolioRegimePanel({ runId, assetRunIds }: PortfolioRegimePane
             v.coverage ?? 0,
           ])
         ),
-        dominant_regime: portfolioData.dominant_regime ?? '',
         total_days_with_regime: 0,
         total_days_in_run: 0,
       }
@@ -119,7 +114,7 @@ export function PortfolioRegimePanel({ runId, assetRunIds }: PortfolioRegimePane
 
   // Hold last valid chart payload so RegimeBreakdownChart does not collapse
   // to zero height while switching assets / awaiting a new job result.
-  const lastValidMetrics = useRef<RegimeAttributionResponse | null>(null)
+  const lastValidMetrics = useRef<RegimeView | null>(null)
   useEffect(() => {
     if (selectedData) {
       lastValidMetrics.current = selectedData
@@ -196,8 +191,8 @@ export function PortfolioRegimePanel({ runId, assetRunIds }: PortfolioRegimePane
         >
           <option value={PORTFOLIO_KEY}>
             Portfolio Combined
-            {shouldFetch && selectedData && isPortfolio && dominantRegime
-              ? ` — ${capitalize(dominantRegime)}`
+            {shouldFetch && selectedData && isPortfolio && dominantRegime != null
+              ? ` — ${regimeText(dominantRegime)}`
               : shouldFetch && isComputing && isPortfolio
                 ? ' — loading…'
                 : ''}
@@ -205,8 +200,8 @@ export function PortfolioRegimePanel({ runId, assetRunIds }: PortfolioRegimePane
           {availableAssets.map((a) => (
             <option key={a} value={a}>
               {displayName(a)}
-              {shouldFetch && selectedData && effectiveAsset === a && dominantRegime
-                ? ` — ${capitalize(dominantRegime)}`
+              {shouldFetch && selectedData && effectiveAsset === a && dominantRegime != null
+                ? ` — ${regimeText(dominantRegime)}`
                 : shouldFetch && isComputing && effectiveAsset === a
                   ? ' — loading…'
                   : ''}
@@ -288,7 +283,7 @@ export function PortfolioRegimePanel({ runId, assetRunIds }: PortfolioRegimePane
                       key={regime}
                       className={`font-medium ${REGIME_TEXT_CLASS[regime] ?? 'text-text-secondary'}`}
                     >
-                      {capitalize(regime)} {pct(fraction, 0)}
+                      {regimeText(regime)} {pct(fraction, 0)}
                     </span>
                   ))}
                 </>
@@ -309,7 +304,7 @@ export function PortfolioRegimePanel({ runId, assetRunIds }: PortfolioRegimePane
                       key={regime}
                       className={`font-medium ${REGIME_TEXT_CLASS[regime] ?? 'text-text-secondary'}`}
                     >
-                      {capitalize(regime)} {pct(fraction, 0)}
+                      {regimeText(regime)} {pct(fraction, 0)}
                     </span>
                   ))}
                 </>

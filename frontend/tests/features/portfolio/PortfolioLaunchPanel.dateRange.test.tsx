@@ -23,6 +23,7 @@ function renderPanel(props: { fromDate?: string; toDate?: string } = {}) {
         params={{ fast_period: 50, slow_period: 200 }}
         sizingMethod="fixed_notional"
         initialCapital={1_000_000}
+        targetAnnualVol={0.01}
         fromDate={props.fromDate ?? ''}
         toDate={props.toDate ?? ''}
         onLaunched={() => undefined}

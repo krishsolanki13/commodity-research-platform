@@ -1,7 +1,9 @@
 import type { AssetSnapshotWithLabel } from '@/api/hooks/useCurveSnapshots'
-import { RegimeBadge, type RegimeBadgeProps } from '@/components/data/RegimeBadge'
+import { RegimeBadge } from '@/components/data/RegimeBadge'
 import { LoadingSkeleton } from '@/components/layout/LoadingSkeleton'
 import { cn } from '@/lib/cn'
+import { chainReasonText, hasValidChain } from '@/lib/curve'
+import { EM_DASH } from '@/lib/evidence'
 import { fmt } from '@/lib/fmt'
 
 interface RegimeComparisonTableProps {
@@ -21,12 +23,12 @@ function rollYieldTone(v: number | null): string {
 }
 
 function formatSlope(v: number | null): string {
-  if (v === null) return '?'
+  if (v === null) return EM_DASH
   return `${v >= 0 ? '+' : ''}${(v * 100).toFixed(2)}%/yr`
 }
 
 function formatRollYield(v: number | null): string {
-  if (v === null) return '?'
+  if (v === null) return EM_DASH
   return `${v >= 0 ? '+' : ''}${(v * 100).toFixed(2)}%/yr`
 }
 
@@ -70,18 +72,23 @@ export function RegimeComparisonTable({
             <tr key={snapshot.asset} className="border-t border-border-default hover:bg-bg-hover">
               <td className="px-3 py-2">
                 <div className="font-medium text-text-emphasis">{snapshot.label}</div>
-                <div className="font-mono text-xs text-text-secondary">{snapshot.asset}</div>
+                <div className="font-mono text-xs text-text-secondary">
+                  {snapshot.asset} on {snapshot.snapshot.date}
+                </div>
               </td>
               <td className="px-3 py-2">
-                <RegimeBadge
-                  regime={snapshot.snapshot.regime as RegimeBadgeProps['regime']}
-                  size="sm"
-                />
+                {hasValidChain(snapshot.snapshot) ? (
+                  <RegimeBadge regime={snapshot.snapshot.regime} size="sm" />
+                ) : (
+                  <span className="text-xs text-warn">
+                    No valid curve. {chainReasonText(snapshot.snapshot.reason)}
+                  </span>
+                )}
               </td>
               <td className="px-3 py-2 text-right font-mono">
                 {snapshot.snapshot.front_price != null
                   ? fmt.price(snapshot.snapshot.front_price, snapshot.asset)
-                  : '?'}
+                  : EM_DASH}
               </td>
               <td
                 className="px-3 py-2 text-right font-mono"

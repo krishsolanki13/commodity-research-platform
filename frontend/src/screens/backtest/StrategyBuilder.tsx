@@ -14,32 +14,19 @@ import { StrategyPicker } from '@/components/inputs/StrategyPicker'
 import { ParamForm } from '@/components/inputs/ParamForm'
 import { DateRangePicker } from '@/components/inputs/DateRangePicker'
 import { EvalSummaryCard } from '@/features/backtest/EvalSummaryCard'
-import { BacktestConfigPanel } from '@/features/backtest/BacktestConfigPanel'
+import {
+  BacktestConfigPanel,
+  DEFAULT_BACKTEST_CONFIG,
+} from '@/features/backtest/BacktestConfigPanel'
 import type { BacktestConfig } from '@/features/backtest/BacktestConfigPanel'
 import { LaunchPanel } from '@/features/backtest/LaunchPanel'
 import { Panel } from '@/ui/Panel'
 import { safeJsonParse } from '@/lib/json'
+import { evaluationFromLink, launchWindow, withWindow } from '@/lib/evaluation'
+import { sameParams } from '@/lib/params'
 import type { components } from '@/api/schema'
 
 type BacktestLaunchRequest = components['schemas']['BacktestLaunchRequest']
-type SignalEvaluationData = components['schemas']['SignalEvaluationData']
-
-function parseUrlEvaluation(raw: string | null): SignalEvaluationData | null {
-  if (!raw) return null
-  const parsed = safeJsonParse<SignalEvaluationData | { evaluation?: SignalEvaluationData } | null>(
-    raw,
-    null
-  )
-  if (!parsed || typeof parsed !== 'object') return null
-  // Workbench may stringify SignalEvaluationData, or a wrapper with nested .evaluation
-  if ('ic' in parsed && typeof parsed.ic === 'number') {
-    return parsed
-  }
-  if ('evaluation' in parsed && parsed.evaluation && typeof parsed.evaluation.ic === 'number') {
-    return parsed.evaluation
-  }
-  return null
-}
 
 export default function StrategyBuilder() {
   const [searchParams, setSearchParams] = useSearchParams()
@@ -54,7 +41,7 @@ export default function StrategyBuilder() {
   const toDate = searchParams.get('to_date') ?? new Date().toISOString().slice(0, 10)
 
   // PATH A: evaluation in URL wins — show IC context even if evalOverride is also present
-  const urlEvaluation = parseUrlEvaluation(evaluationJson)
+  const urlEvaluation = evaluationFromLink(evaluationJson)
   const evalOverride = evalOverrideParam && urlEvaluation === null
 
   const { data: assetsData } = useAssets()
@@ -69,19 +56,13 @@ export default function StrategyBuilder() {
 
   // Prefer URL-threaded evaluation (Issue T); fall back to F5 evaluate-chain cache
   const cachedEval = useSignalEvaluate(asset, strategy, parsedParams)
-  const cachedEvaluation = cachedEval.data?.evaluation ?? null
+  const cachedEvaluation = withWindow(cachedEval.data?.evaluation)
   const evaluation = evalOverride ? null : (urlEvaluation ?? cachedEvaluation)
 
-  const [config, setConfig] = useState<BacktestConfig>({
-    initial_capital: 1_000_000,
-    commission_per_trade: 5.0,
-    slippage_ticks: 1,
-    sizing_method: 'fixed_notional',
-    notional_usd: 100_000,
-    signal_threshold: 0.0,
-  })
+  const [config, setConfig] = useState<BacktestConfig>(DEFAULT_BACKTEST_CONFIG)
 
-  // signal_evaluation: null when evalOverride — records IC Gate override in run metadata
+  // The server evaluates the signal again on this window and stores the result with the run.
+  // Without one the run is recorded as launched past the IC gate.
   const launchRequest: BacktestLaunchRequest = {
     asset,
     strategy,
@@ -93,8 +74,8 @@ export default function StrategyBuilder() {
     slippage_ticks: config.slippage_ticks,
     sizing_method: config.sizing_method,
     notional_usd: config.notional_usd,
-    signal_threshold: config.signal_threshold,
-    signal_evaluation: evalOverride ? null : evaluation,
+    target_annual_vol: config.target_annual_vol,
+    evaluation_window: launchWindow(evaluation),
   }
 
   function patchParams(patch: Record<string, string | null>) {
@@ -111,8 +92,19 @@ export default function StrategyBuilder() {
     )
   }
 
+  // The evaluation in the link belongs to one asset, strategy and parameter set, so a change
+  // of any of them drops it. The dates of the backtest are not part of the signal.
   function handleAssetChange(nextAsset: string) {
-    patchParams({ asset: nextAsset })
+    patchParams({ asset: nextAsset, ...(nextAsset !== asset && { evaluation: null }) })
+  }
+
+  function handleParamsChange(nextParams: Record<string, unknown>) {
+    const defaults = selectedStrategy?.default_params ?? {}
+    const unchanged = sameParams({ ...defaults, ...parsedParams }, { ...defaults, ...nextParams })
+    patchParams({
+      params: JSON.stringify(nextParams),
+      ...(!unchanged && { evaluation: null }),
+    })
   }
 
   function handleStrategyChange(nextStrategy: string) {
@@ -121,6 +113,7 @@ export default function StrategyBuilder() {
     patchParams({
       strategy: nextStrategy,
       params: JSON.stringify(defaultParams),
+      evaluation: null,
     })
   }
 
@@ -134,8 +127,7 @@ export default function StrategyBuilder() {
   }, [coverageStart, fromDate])
 
   function handleLaunched(runId: string) {
-    const artifactId = runId.replace(/^poll_/, '')
-    void navigate(`/runs/${artifactId}`)
+    void navigate(`/runs/${runId}`)
   }
 
   return (
@@ -177,7 +169,7 @@ export default function StrategyBuilder() {
                 <ParamForm
                   schema={selectedStrategy?.params_schema ?? []}
                   values={parsedParams}
-                  onChange={(newParams) => patchParams({ params: JSON.stringify(newParams) })}
+                  onChange={handleParamsChange}
                 />
               )}
             </div>

@@ -1,5 +1,6 @@
 import { useCurveHistory } from '@/api/hooks/useCurveHistory'
 import { TermStructureHistoryChart } from '@/components/charts/TermStructureHistoryChart'
+import { validCurveText } from '@/lib/evidence'
 
 export interface HistoryPanelProps {
   asset: string
@@ -27,7 +28,8 @@ export function HistoryPanel({ asset, fromDate, toDate, nContracts }: HistoryPan
 
       {data && (
         <span className="font-mono text-xs text-text-secondary">
-          {data.from_date} → {data.to_date} · {data.snapshots.length} observations
+          {data.from_date} → {data.to_date} ·{' '}
+          {validCurveText({ n_valid_dates: data.n_valid, n_dates: data.n_dates })}, one date a month
         </span>
       )}
     </div>

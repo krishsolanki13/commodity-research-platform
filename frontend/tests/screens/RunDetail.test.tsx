@@ -6,6 +6,7 @@ import { describe, it, expect, vi } from 'vitest'
 import { http, HttpResponse } from 'msw'
 import RunDetail from '@/screens/runs/RunDetail'
 import { goldEmaRunDetailFixture, MOCK_RUN_ID } from '../mocks/fixtures/run-detail'
+import { goldEmaEvalFixture } from '../mocks/fixtures/signal-eval'
 import { server } from '../setup'
 
 function renderRunDetail(runId = MOCK_RUN_ID) {
@@ -142,5 +143,100 @@ describe('RunDetail', () => {
     renderRunDetail()
     await waitFor(() => screen.getByRole('tab', { name: 'Validation' }))
     expect(screen.getByRole('tab', { name: 'Validation' })).toBeInTheDocument()
+  })
+})
+
+// Fields that a run stores today; the fixture itself is a run from before they existed
+const RECORD = {
+  entry_rule: { entry_long: 0.5, entry_short: 0.5, exit: 0, source: 'default' },
+  ic_gate_override: true,
+  evaluation_error: null,
+  degradation_reason: 'cot_not_available',
+  carry_chain: { n_valid_dates: 180, n_dates: 420, first_valid_date: '2024-09-27' },
+  key_package_versions: { pandas: '2.3.3', numpy: '2.5.0' },
+}
+
+function serveRun(overrides: Record<string, unknown>) {
+  server.use(
+    http.get(`http://localhost:8000/api/runs/${MOCK_RUN_ID}`, () =>
+      HttpResponse.json({ ...goldEmaRunDetailFixture, ...overrides })
+    )
+  )
+}
+
+function recordRow(label: string): HTMLElement {
+  return screen.getByText(label).parentElement!
+}
+
+describe('RunDetail record', () => {
+  // Input: a run without entry_rule and the fields beside it
+  it('says not recorded for an older run', async () => {
+    renderRunDetail()
+    await screen.findByText('Run Record')
+    for (const label of ['Entry rule', 'IC gate', 'Evaluation error', 'Degradation']) {
+      expect(recordRow(label)).toHaveTextContent('not recorded for this run')
+    }
+  })
+
+  // Input: the same run with the fields
+  it('shows the rule, the override and the degradation in words', async () => {
+    serveRun({ params: { ...goldEmaRunDetailFixture.params, ...RECORD } })
+    renderRunDetail()
+    await screen.findByText('Run Record')
+    expect(recordRow('Entry rule')).toHaveTextContent(
+      'Long opens above 0.50 and closes at 0; short opens below \u22120.50 and closes at 0 ' +
+        '(defaults of the strategy)'
+    )
+    expect(recordRow('IC gate')).toHaveTextContent('overridden')
+    expect(recordRow('Evaluation error')).toHaveTextContent('none')
+    expect(recordRow('Degradation')).toHaveTextContent('Positioning reports are missing')
+    expect(recordRow('Futures curve')).toHaveTextContent('valid curve on 180 of 420 dates')
+    expect(screen.queryByText('not recorded for this run')).not.toBeInTheDocument()
+  })
+
+  it('states what the returns leave out', async () => {
+    renderRunDetail()
+    expect(
+      await screen.findByText(
+        'Returns use an unadjusted front-month price series and exclude roll return.'
+      )
+    ).toBeInTheDocument()
+  })
+
+  // Input: 3 installed packages of which 2 are key
+  it('lists the key packages and all of them on request', async () => {
+    const user = userEvent.setup()
+    serveRun({ params: { ...goldEmaRunDetailFixture.params, ...RECORD } })
+    renderRunDetail()
+    await user.click(await screen.findByRole('tab', { name: 'Artifacts' }))
+    expect(await screen.findByText('pandas')).toBeInTheDocument()
+    expect(screen.queryByText('yfinance')).not.toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Show all 3 packages' }))
+    expect(screen.getByText('yfinance')).toBeInTheDocument()
+  })
+})
+
+describe('RunDetail signal quality', () => {
+  // Input: an evaluation from before the window was stored; its ICIR has another meaning
+  it('does not show an older ICIR under the new label', async () => {
+    const user = userEvent.setup()
+    renderRunDetail()
+    await user.click(await screen.findByRole('tab', { name: 'Signal Quality' }))
+    const icir = (await screen.findByText('Block ICIR')).closest('div')!.parentElement!
+    expect(icir).toHaveTextContent('not recorded for this run')
+    expect(icir).not.toHaveTextContent('0.120')
+    expect(screen.getByText('Evaluation window: not recorded for this run')).toBeInTheDocument()
+  })
+
+  it('shows rank IC, block ICIR and the window of a new evaluation', async () => {
+    const user = userEvent.setup()
+    serveRun({ signal_evaluation: goldEmaEvalFixture.evaluation })
+    renderRunDetail()
+    await user.click(await screen.findByRole('tab', { name: 'Signal Quality' }))
+    expect(
+      await screen.findByText('Evaluation window: 2015-01-02 to 2026-07-15')
+    ).toBeInTheDocument()
+    expect(screen.getByText('0.015')).toBeInTheDocument()
+    expect(screen.getByText('0.120')).toBeInTheDocument()
   })
 })

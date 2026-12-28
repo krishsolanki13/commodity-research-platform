@@ -1,6 +1,7 @@
 import { cn } from '@/lib/cn'
 import { fmt } from '@/lib/fmt'
 import { rangeToDateParams } from '@/lib/date-range'
+import { describeTargetVol } from '@/lib/sizing'
 import { useStrategies } from '@/api/hooks/useStrategies'
 import { Combobox } from '@/ui/Combobox'
 import { validatePortfolioDateRange } from '@/features/portfolio/portfolioUrlState'
@@ -28,6 +29,8 @@ interface PortfolioConfigPanelProps {
   onSizingChange: (s: 'fixed_notional' | 'volatility_scaled') => void
   initialCapital: number
   onCapitalChange: (n: number) => void
+  targetAnnualVol: number
+  onTargetAnnualVolChange: (n: number) => void
   fromDate: string
   toDate: string
   onDateRangeChange: (range: { from: string; to: string }) => void
@@ -40,6 +43,8 @@ export function PortfolioConfigPanel({
   onSizingChange,
   initialCapital,
   onCapitalChange,
+  targetAnnualVol,
+  onTargetAnnualVolChange,
   fromDate,
   toDate,
   onDateRangeChange,
@@ -165,6 +170,30 @@ export function PortfolioConfigPanel({
           ))}
         </div>
       </div>
+
+      {sizingMethod === 'volatility_scaled' && (
+        <div>
+          <label
+            htmlFor="portfolio-target-annual-vol"
+            className="mb-1 block font-mono text-xs uppercase text-text-secondary"
+          >
+            Target Annual Volatility
+          </label>
+          <input
+            id="portfolio-target-annual-vol"
+            type="number"
+            className="w-full rounded border border-border-default bg-bg-raised px-2 py-1 font-mono text-sm text-text-primary"
+            value={targetAnnualVol}
+            onChange={(e) => onTargetAnnualVolChange(Number(e.target.value))}
+            step={0.001}
+            min={0.001}
+            max={1}
+          />
+          <p className="mt-1 font-mono text-xs text-text-secondary">
+            {describeTargetVol(targetAnnualVol)}
+          </p>
+        </div>
+      )}
 
       <div>
         <label

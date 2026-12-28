@@ -17,6 +17,8 @@ function renderPanel(overrides: Partial<Parameters<typeof PortfolioConfigPanel>[
         onSizingChange={vi.fn()}
         initialCapital={1_000_000}
         onCapitalChange={vi.fn()}
+        targetAnnualVol={0.01}
+        onTargetAnnualVolChange={vi.fn()}
         fromDate=""
         toDate=""
         onDateRangeChange={onDateRangeChange}

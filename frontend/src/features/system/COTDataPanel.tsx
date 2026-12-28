@@ -19,10 +19,7 @@ export function COTDataPanel({ asset }: COTDataPanelProps) {
       <div className="rounded border border-border-default bg-bg-panel px-4 py-8 text-center">
         <p className="text-sm font-medium text-text-primary">No COT data available</p>
         <p className="mt-1 text-xs text-text-secondary">
-          CFTC COT reports cover NYMEX-listed contracts only.
-          {asset === 'brent'
-            ? ' Brent Crude trades on ICE London and is excluded from CFTC reporting.'
-            : ' COT data is not available for this asset.'}
+          No positioning reports are stored for this asset.
         </p>
       </div>
     )

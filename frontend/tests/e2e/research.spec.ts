@@ -32,13 +32,20 @@ test.describe('Research Workbench (S3)', () => {
 
 const STRATEGY_PARAMS: Record<string, Record<string, unknown>> = {
   ema_crossover: { fast_period: 50, slow_period: 200 },
-  momentum: { lookback_period: 20, z_score_window: 63, signal_threshold: 0.5 },
-  rsi_reversion: { period: 14, oversold_threshold: 30, overbought_threshold: 70 },
+  momentum: { lookback_period: 20, z_score_window: 63, entry_threshold: 0.5, exit_threshold: 0 },
+  rsi_reversion: { period: 14, oversold_threshold: 30, overbought_threshold: 70, exit_level: 50 },
   donchian_breakout: { channel_period: 20 },
   carry: { threshold: 0.0, n_contracts: 4 },
   cot_positioning: { upper_pct: 80.0, lower_pct: 20.0 },
   eia_inventory: { threshold: 1.0 },
-  wti_brent_spread: { lookback: 63, threshold: 1.0 },
+  wti_brent_spread: {
+    lookback: 63,
+    threshold: 1.0,
+    exit_threshold: 0.0,
+    gate: 'expanding',
+    gate_alpha: 0.05,
+    gate_min_obs: 252,
+  },
 }
 
 async function openResearch(page: Page, asset: string, strategy: string) {
@@ -122,7 +129,8 @@ test.describe('Research Workbench — IC evaluation', () => {
     await openResearch(page, 'wti', 'eia_inventory')
     await evaluateSignal(page)
     await expect(page.getByText('IC Decay')).toBeVisible({ timeout: 60_000 })
-    await expect(page.getByText(/\u2212\d+\.\d+/)).toBeVisible()
+    // IC, rank IC and block ICIR can all be negative
+    await expect(page.getByText(/\u2212\d+\.\d+/).first()).toBeVisible()
     await assertNoErrorBoundary(page)
   })
 
@@ -146,11 +154,13 @@ test.describe('Research Workbench — IC evaluation', () => {
     await assertNoErrorBoundary(page)
   })
 
-  test('COT Positioning Brent — result appears without error', async ({ page }) => {
+  test('COT Positioning Brent — IC result appears', async ({ page }) => {
     test.setTimeout(90_000)
     await openResearch(page, 'brent', 'cot_positioning')
     await evaluateSignal(page)
-    await expect(page.getByText(/^IC$/).first()).toBeVisible({ timeout: 60_000 })
+    // Brent has positioning reports, so the evaluation gives a decay chart
+    await expect(page.getByText('IC Decay')).toBeVisible({ timeout: 60_000 })
+    await expect(page.getByText(/^IC$/).first()).toBeVisible()
     await assertNoErrorBoundary(page)
   })
 })

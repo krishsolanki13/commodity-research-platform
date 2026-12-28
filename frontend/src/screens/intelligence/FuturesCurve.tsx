@@ -16,6 +16,8 @@ import { CurvePanel } from '@/features/intelligence/CurvePanel'
 import { BasisPanel } from '@/features/intelligence/BasisPanel'
 import { HistoryPanel } from '@/features/intelligence/HistoryPanel'
 import { ContractInventoryPanel } from '@/features/intelligence/ContractInventoryPanel'
+import { EmptyState } from '@/components/layout/EmptyState'
+import { hasValidChain, noCurveText } from '@/lib/curve'
 import { Panel } from '@/ui/Panel'
 import { Button } from '@/ui/button'
 
@@ -41,6 +43,9 @@ export function FuturesCurve() {
   useEffect(() => {
     setLaunched(false)
   }, [asset])
+
+  // A date without a valid curve is an answer, not an error; it has no numbers to show
+  const noCurve = snapshot && !hasValidChain(snapshot) ? snapshot : null
 
   if (!launched) {
     return (
@@ -111,15 +116,21 @@ export function FuturesCurve() {
         )}
       </div>
 
-      <CurveKPIRow snapshot={snapshot ?? null} loading={snapshotLoading} />
-      <div className="grid grid-cols-2 gap-6">
-        <CurvePanel
-          snapshot={snapshot ?? null}
-          loading={snapshotLoading}
-          error={snapshotError instanceof Error ? snapshotError : null}
-        />
-        <BasisPanel snapshot={snapshot ?? null} loading={snapshotLoading} />
-      </div>
+      {noCurve ? (
+        <EmptyState title={`No valid curve on ${noCurve.date}`} body={noCurveText(noCurve)} />
+      ) : (
+        <>
+          <CurveKPIRow snapshot={snapshot ?? null} loading={snapshotLoading} />
+          <div className="grid grid-cols-2 gap-6">
+            <CurvePanel
+              snapshot={snapshot ?? null}
+              loading={snapshotLoading}
+              error={snapshotError instanceof Error ? snapshotError : null}
+            />
+            <BasisPanel snapshot={snapshot ?? null} loading={snapshotLoading} />
+          </div>
+        </>
+      )}
       <div className="flex items-center gap-2">
         <span className="font-mono text-xs uppercase tracking-wider text-text-secondary">
           History
@@ -152,7 +163,7 @@ export function FuturesCurve() {
         toDate={dateParams.to_date}
         nContracts={n_contracts}
       />
-      <ContractInventoryPanel snapshot={snapshot ?? null} loading={snapshotLoading} />
+      {!noCurve && <ContractInventoryPanel snapshot={snapshot ?? null} loading={snapshotLoading} />}
     </div>
   )
 }

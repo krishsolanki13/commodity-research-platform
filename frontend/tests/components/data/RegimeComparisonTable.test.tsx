@@ -41,4 +41,32 @@ describe('RegimeComparisonTable', () => {
     const silverSlopeCell = rows[1].querySelectorAll('td')[3]
     expect(silverSlopeCell.getAttribute('style')).toMatch(/text-gain|--text-gain/)
   })
+
+  // Input: one of two assets without a valid curve; before, its numbers read "?"
+  it('gives the reason for an asset without a valid curve', () => {
+    render(
+      <RegimeComparisonTable
+        snapshots={[
+          twoAssets[0],
+          {
+            ...twoAssets[1],
+            snapshot: {
+              ...twoAssets[1].snapshot,
+              chain_status: 'no_valid_chain',
+              reason: 'second_not_in_store',
+              regime: null,
+              front_price: null,
+              annualized_slope_pct: null,
+              roll_yield_annualized: null,
+              points: [],
+            },
+          },
+        ]}
+      />
+    )
+    const row = screen.getByRole('row', { name: /Silver/ })
+    expect(row).toHaveTextContent('No valid curve. Prices of the second contract are missing.')
+    expect(row).not.toHaveTextContent('?')
+    expect(screen.getByRole('row', { name: /Gold/ })).toHaveTextContent('gold on 2026-07-15')
+  })
 })

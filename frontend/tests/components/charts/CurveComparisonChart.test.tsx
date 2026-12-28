@@ -6,6 +6,7 @@ import React from 'react'
 import { queryClient as qc } from '@/app/queryClient'
 import { CurveComparisonChart } from '@/components/charts/CurveComparisonChart'
 import { goldCurveSnapshotFixture } from '../../mocks/fixtures/curve'
+import { mockChartInstance } from '../../setup'
 import type { AssetSnapshotWithLabel } from '@/api/hooks/useCurveSnapshots'
 
 function Wrapper({ children }: { children: React.ReactNode }) {
@@ -62,5 +63,25 @@ describe('CurveComparisonChart', () => {
       { wrapper: Wrapper }
     )
     expect(screen.getByText('Select assets to compare.')).toBeInTheDocument()
+  })
+
+  // Input: a front contract in its delivery month, 23 days after the first; before, the axis
+  // began at 0 and left it out
+  it('keeps a front contract with negative days on the axis', () => {
+    mockChartInstance.setOption.mockClear()
+    const [front, ...others] = goldCurveSnapshotFixture.points
+    const snapshot = {
+      ...goldCurveSnapshotFixture,
+      points: [{ ...front, days_to_delivery: -23 }, ...others],
+    }
+    render(<CurveComparisonChart snapshots={[{ ...goldSnapshot, snapshot }]} />, {
+      wrapper: Wrapper,
+    })
+    const option = mockChartInstance.setOption.mock.calls.at(-1)![0] as {
+      xAxis: { min?: number }
+      series: { data: number[][] }[]
+    }
+    expect(option.xAxis.min).toBeUndefined()
+    expect(option.series[0].data[0]).toEqual([-23, 0])
   })
 })

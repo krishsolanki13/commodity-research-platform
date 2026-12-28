@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { fmt, fmtDate, MINUS, pct, dec } from '@/lib/fmt'
+import { fmt, fmtDate, MINUS, pct, dec, pValue } from '@/lib/fmt'
 
 describe('fmt.price', () => {
   it('formats gold with 2 decimal places', () => {
@@ -85,5 +85,22 @@ describe('dec', () => {
   })
   it('dec(0.0394, 3) → "0.039"', () => {
     expect(dec(0.0394, 3)).toBe('0.039')
+  })
+  // Input: numbers that JavaScript prints with an exponent; before, the result was "NaN"
+  it('dec of a tiny number is zero, not NaN', () => {
+    expect(dec(2.3e-9, 3)).toBe('0.000')
+    expect(dec(-4e-7, 2)).toBe('-0.00')
+  })
+})
+
+describe('pValue', () => {
+  it.each([
+    [0.0106, '0.011'],
+    [0.0005, '0.001'],
+    [0.0004, '<0.001'],
+    [2.3e-9, '<0.001'],
+    [0, '<0.001'],
+  ])('pValue(%s) is %s', (value, text) => {
+    expect(pValue(value)).toBe(text)
   })
 })

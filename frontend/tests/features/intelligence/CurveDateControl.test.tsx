@@ -35,4 +35,15 @@ describe('CurveDateControl', () => {
       screen.queryByRole('button', { name: /use latest available date/i })
     ).not.toBeInTheDocument()
   })
+
+  // Input: valid dates 29 May, 3 and 5 June of 4 trading days; a link with 4 June
+  it('offers the valid dates, counts them and refuses a date between them', async () => {
+    render(<CurveDateControl />, {
+      wrapper: makeWrapper('/intelligence?asset=gold&observation_date=2026-06-04'),
+    })
+    expect(await screen.findByRole('option', { name: '2026-06-03' })).toBeInTheDocument()
+    expect(screen.queryByRole('option', { name: '2026-06-04' })).not.toBeInTheDocument()
+    expect(screen.getByText('valid curve on 3 of 4 dates')).toBeInTheDocument()
+    expect(screen.getByText(/2026-06-04 has no valid curve/)).toBeInTheDocument()
+  })
 })

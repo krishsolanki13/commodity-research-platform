@@ -6,6 +6,8 @@ import { cn } from '@/lib/cn'
 import { NumberInput } from '@/ui/NumberInput'
 import { Input } from '@/ui/input'
 import { Switch } from '@/ui/switch'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/ui/select'
+import { sameParams } from '@/lib/params'
 import type { components } from '@/api/schema'
 
 type ParamSpec = components['schemas']['ParamSpec']
@@ -17,6 +19,14 @@ interface ParamFormProps {
   errors?: Record<string, string>
   layout?: 'grid' | 'stack'
   className?: string
+}
+
+/** Exactly the parameters of the schema, with the default where the given values have none. */
+function completeValues(
+  schema: ParamSpec[],
+  values: Record<string, unknown>
+): Record<string, unknown> {
+  return Object.fromEntries(schema.map((p) => [p.name, values[p.name] ?? p.default]))
 }
 
 export function ParamForm({
@@ -45,16 +55,21 @@ export function ParamForm({
                     .max(p.max ?? Infinity)
                 : p.kind === 'bool'
                   ? z.boolean()
-                  : z.string(),
+                  : p.choices
+                    ? z.enum(p.choices as [string, ...string[]])
+                    : z.string(),
           ])
         )
       ),
     [schema]
   )
 
+  const complete = completeValues(schema, values)
+  const completeKey = JSON.stringify(complete)
+
   const form = useForm({
     resolver: zodResolver(zodSchema),
-    defaultValues: values,
+    defaultValues: complete,
     mode: 'onBlur',
   })
 
@@ -69,18 +84,20 @@ export function ParamForm({
     return () => subscription.unsubscribe()
   }, [form])
 
+  // Load given values before looking for edits: after a change of strategy the form must not
+  // report the parameters of the previous one
   useEffect(() => {
-    if (!isValid) return
-    const watchedValues: Record<string, unknown> = form.getValues()
-    if (JSON.stringify(watchedValues) === JSON.stringify(values)) return
-    onChange(watchedValues)
-  }, [form, onChange, values, isValid, watchTick])
+    form.reset(complete)
+    // Keyed on content; form is a stable object reference (RHF guarantee)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [completeKey])
 
   useEffect(() => {
-    form.reset(values)
-    // form intentionally omitted: useForm() returns a stable object reference (RHF guarantee)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [values])
+    if (!isValid || schema.length === 0) return
+    const watchedValues: Record<string, unknown> = form.getValues()
+    if (sameParams(watchedValues, values)) return
+    onChange(watchedValues)
+  }, [form, onChange, schema, values, isValid, watchTick])
 
   return (
     <div
@@ -136,6 +153,25 @@ export function ParamForm({
                 control={form.control}
                 render={({ field }) => (
                   <Switch checked={!!field.value} onCheckedChange={field.onChange} />
+                )}
+              />
+            ) : p.choices ? (
+              <Controller
+                name={p.name}
+                control={form.control}
+                render={({ field }) => (
+                  <Select value={field.value as string} onValueChange={field.onChange}>
+                    <SelectTrigger id={p.name} aria-label={p.description ?? p.name}>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {(p.choices ?? []).map((choice) => (
+                        <SelectItem key={choice} value={choice}>
+                          {choice}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
                 )}
               />
             ) : (

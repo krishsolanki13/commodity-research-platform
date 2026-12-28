@@ -1,4 +1,5 @@
 import { http, HttpResponse } from 'msw'
+import { cotCoverageFixture, eiaCoverageFixture } from '../fixtures/alt-coverage'
 import { dataStatusFixture } from '../fixtures/data-status'
 
 export const systemHandlers = [
@@ -42,14 +43,6 @@ export const systemHandlers = [
 
   http.get('http://localhost:8000/api/system/data/cot', ({ request }) => {
     const asset = new URL(request.url).searchParams.get('asset') ?? 'gold'
-    if (asset === 'brent') {
-      return HttpResponse.json({
-        asset,
-        available: false,
-        records: [],
-        message: 'COT data is not available for this asset.',
-      })
-    }
     return HttpResponse.json({
       asset,
       available: true,
@@ -61,6 +54,14 @@ export const systemHandlers = [
       ],
     })
   }),
+
+  http.get('http://localhost:8000/api/system/data/cot/coverage', () =>
+    HttpResponse.json(cotCoverageFixture)
+  ),
+
+  http.get('http://localhost:8000/api/system/data/eia/coverage', () =>
+    HttpResponse.json(eiaCoverageFixture)
+  ),
 
   http.get('http://localhost:8000/api/system/data/eia', ({ request }) => {
     const asset = new URL(request.url).searchParams.get('asset') ?? 'wti'

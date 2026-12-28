@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { usePortfolioLaunch, usePortfolioStatus } from '@/api/hooks'
 import { ErrorState } from '@/components/layout/ErrorState'
+import { RequestError } from '@/components/layout/RequestError'
 import { isValidIsoDate } from '@/features/portfolio/portfolioUrlState'
 import { Button } from '@/ui/button'
 import type { components } from '@/api/schema'
@@ -9,9 +10,11 @@ type PortfolioLaunchRequest = components['schemas']['PortfolioLaunchRequest']
 
 interface PortfolioLaunchPanelProps {
   strategy: string
-  params: Record<string, unknown>
+  /** Default parameters of the strategy; null until the catalog is loaded. */
+  params: Record<string, unknown> | null
   sizingMethod: 'fixed_notional' | 'volatility_scaled'
   initialCapital: number
+  targetAnnualVol: number
   fromDate?: string
   toDate?: string
   onLaunched: (runId: string) => void
@@ -22,6 +25,7 @@ export function PortfolioLaunchPanel({
   params,
   sizingMethod,
   initialCapital,
+  targetAnnualVol,
   fromDate = '',
   toDate = '',
   onLaunched,
@@ -53,6 +57,7 @@ export function PortfolioLaunchPanel({
   }, [status.data?.status, status.data?.run_id, pollingRunId, onLaunched])
 
   async function handleLaunch() {
+    if (!params) return
     const validFrom = fromDate && isValidIsoDate(fromDate) ? fromDate : ''
     const validTo = toDate && isValidIsoDate(toDate) ? toDate : ''
     // Drop both if order is inverted — matches inline validation message
@@ -69,14 +74,19 @@ export function PortfolioLaunchPanel({
       slippage_ticks: 1,
       sizing_method: sizingMethod,
       notional_usd: 100_000,
-      signal_threshold: 0,
+      target_annual_vol: targetAnnualVol,
       ...(ordered.from ? { from_date: ordered.from } : {}),
       ...(ordered.to ? { to_date: ordered.to } : {}),
     }
-    const result = await launch.mutateAsync(request)
-    setPollingRunId(result.run_id)
-    setLaunchTime(Date.now())
-    setElapsed(0)
+    try {
+      const result = await launch.mutateAsync(request)
+      setPollingRunId(result.run_id)
+      setLaunchTime(Date.now())
+      setElapsed(0)
+    } catch {
+      // Shown below the button through launch.error
+      setPollingRunId(null)
+    }
   }
 
   function handleTryAgain() {
@@ -87,7 +97,10 @@ export function PortfolioLaunchPanel({
 
   const pollStatus = status.data?.status
   const isPolling = !!pollingRunId && pollStatus !== 'complete'
-  const buttonDisabled = launch.isPending || (!!pollingRunId && pollStatus !== 'failed')
+  // A target of zero would size every position at zero
+  const sizingMissing = sizingMethod === 'volatility_scaled' && !(targetAnnualVol > 0)
+  const buttonDisabled =
+    !params || sizingMissing || launch.isPending || (!!pollingRunId && pollStatus !== 'failed')
 
   return (
     <div className="flex flex-col gap-3">
@@ -99,6 +112,8 @@ export function PortfolioLaunchPanel({
       >
         {launch.isPending ? 'Launching…' : 'Launch Portfolio Backtest'}
       </Button>
+
+      <RequestError error={launch.error} />
 
       {isPolling && pollStatus === 'queued' && (
         <p className="font-mono text-xs text-text-secondary">Queued…</p>
