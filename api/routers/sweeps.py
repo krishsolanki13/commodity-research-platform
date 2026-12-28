@@ -25,6 +25,7 @@ from api.models import (
     SweepStatusResponse,
 )
 from api.parameter_validation import validate_param_grid
+from src.core.config import Config
 from src.core.ids import time_stamped_id
 from src.core.provenance import as_json_fields
 
@@ -35,7 +36,7 @@ router = APIRouter(prefix="/api/sweeps", tags=["sweeps"])
 _sweep_tasks: dict[str, dict] = {}
 
 # Sweep artifacts directory
-_SWEEPS_DIR = Path("data/sweeps")
+_SWEEPS_DIR = Path(Config.load().paths["sweeps"])
 
 
 def _safe(v: object) -> object:
@@ -94,7 +95,6 @@ def _run_sweep_task(
 ) -> None:
     """Background task: run the full sweep and persist results."""
     from src.backtesting.sweep_runner import SweepRunner  # noqa: PLC0415
-    from src.core.config import Config  # noqa: PLC0415
 
     _sweep_tasks[sweep_id]["status"] = "running"
     try:

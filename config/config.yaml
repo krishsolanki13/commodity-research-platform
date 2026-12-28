@@ -5,6 +5,10 @@ paths:
   logs: "logs/"
   contracts_raw: "data/raw/contracts/"
   contracts_processed: "data/processed/contracts/"
+  sweeps: "data/sweeps/"
+  validation: "data/validation/"
+  regime_attribution: "data/regime_attribution/"
+  qc: "data/qc/"
 
 logging:
   level: "INFO"

@@ -22,6 +22,7 @@ from pathlib import Path
 
 import pandas as pd
 
+from src.core.config import Config
 from src.core.returns import price_return
 
 logger = logging.getLogger(__name__)
@@ -172,7 +173,7 @@ def write_qc_report(qc_report: QCReport, qc_dir: Path | None = None) -> Path:
     Returns:
         Path to the written JSON file.
     """
-    base_dir = qc_dir or Path("data/qc")
+    base_dir = qc_dir or Path(Config.load().paths["qc"])
     base_dir.mkdir(parents=True, exist_ok=True)
 
     date_str = datetime.date.today().isoformat()

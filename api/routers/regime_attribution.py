@@ -29,6 +29,7 @@ from api.models import (
 from src.analytics.regime_attribution import (
     _make_run_proxy,
 )
+from src.core.config import Config
 from src.core.ids import time_stamped_id
 from src.core.provenance import as_json_fields
 
@@ -36,7 +37,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/regime-attribution", tags=["regime-attribution"])
 
 _regime_tasks: dict[str, dict] = {}
-_REGIME_DIR = Path("data/regime_attribution")
+_REGIME_DIR = Path(Config.load().paths["regime_attribution"])
 
 
 def _make_json_safe(obj: object) -> object:
@@ -190,7 +191,6 @@ def _run_regime_task(job_id: str, request: RegimeAttributionJobRequest) -> None:
         RegimeAttributionEngine,  # noqa: PLC0415
     )
     from src.backtesting.run_manager import RunManager  # noqa: PLC0415
-    from src.core.config import Config  # noqa: PLC0415
 
     _regime_tasks[job_id]["status"] = "running"
     try:
@@ -234,7 +234,6 @@ def _run_portfolio_regime_task(job_id: str, request: PortfolioRegimeJobRequest) 
     from src.analytics.regime_attribution import (
         RegimeAttributionEngine,  # noqa: PLC0415
     )
-    from src.core.config import Config  # noqa: PLC0415
 
     _regime_tasks[job_id]["status"] = "running"
     try:

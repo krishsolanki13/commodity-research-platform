@@ -31,6 +31,7 @@ from api.parameter_validation import (
     validate_strategy_params,
     validate_walk_forward_grid,
 )
+from src.core.config import Config
 from src.core.ids import time_stamped_id
 from src.core.provenance import as_json_fields
 
@@ -76,7 +77,7 @@ def _get(run_id: str) -> dict | None:
 # ── Validation artifacts directory ────────────────────────────────────────────
 # Separate from data/runs/ — validation is not a backtest run.
 
-_VALIDATION_DIR = Path("data/validation")
+_VALIDATION_DIR = Path(Config.load().paths["validation"])
 
 
 # ── Utilities ─────────────────────────────────────────────────────────────────
@@ -136,7 +137,6 @@ def _run_validation_task(
     request: ValidationLaunchRequest,
 ) -> None:
     """Background task: run walk-forward validation and persist results to disk."""
-    from src.core.config import Config  # noqa: PLC0415
     from src.validation.trials import TrialRegistry, write_trial_set  # noqa: PLC0415
     from src.validation.walk_forward import WalkForwardValidator  # noqa: PLC0415
 
@@ -385,7 +385,6 @@ async def launch_validation(
     Poll GET /api/validation/{id}/status to detect completion.
     Retrieve results with GET /api/validation/{id}/report once complete.
     """
-    from src.core.config import Config  # noqa: PLC0415
 
     validate_strategy_params(request.strategy_name, request.parameters)
     validate_walk_forward_grid(

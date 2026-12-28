@@ -283,7 +283,9 @@ class SweepRunner:
         Non-fatal on any failure — sweep result is unaffected.
         """
         try:
-            import mlflow  # noqa: PLC0415
+            from src.core.tracking import tracking  # noqa: PLC0415
+
+            mlflow = tracking(self._config)
 
             # Experiment name per ADR-006 / BUG-EM5-A fix
             try:

@@ -31,9 +31,20 @@ from pathlib import Path
 
 import pandas as pd
 
+from src.core.config import Config
+
 logger = logging.getLogger(__name__)
 
-_EIA_DIR = Path("data/processed/eia")
+# None is the eia folder below the configured processed data.
+_EIA_DIR: Path | None = None
+
+
+def _eia_dir() -> Path:
+    """Return the folder of the processed files."""
+    if _EIA_DIR is not None:
+        return _EIA_DIR
+    return Path(Config.load().paths["processed_data"]) / "eia"
+
 
 # The one EIA series that both crude assets read.
 EIA_STOCKS_SERIES = "WCESTUS1"
@@ -74,7 +85,7 @@ class EIADataLoader:
             Files built before the publication-date build lack the columns from
             seasonal_baseline on. Empty DataFrame if no EIA data for the asset.
         """
-        parquet_path = _EIA_DIR / f"{asset}.parquet"
+        parquet_path = _eia_dir() / f"{asset}.parquet"
         if not parquet_path.exists():
             if asset in EIA_SERIES_MAP:
                 logger.warning(
@@ -90,6 +101,7 @@ class EIADataLoader:
 
     def available_assets(self) -> list[str]:
         """Return list of assets with EIA Parquet files on disk."""
-        if not _EIA_DIR.exists():
+        folder = _eia_dir()
+        if not folder.exists():
             return []
-        return [f.stem for f in _EIA_DIR.glob("*.parquet")]
+        return [f.stem for f in folder.glob("*.parquet")]

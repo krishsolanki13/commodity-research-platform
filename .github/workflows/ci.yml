@@ -1,17 +1,21 @@
 # .github/workflows/ci.yml
 # Commodity Systematic Research Platform — Continuous Integration
 #
-# Runs on every push and pull request to main.
-# Two jobs: backend (Python) and frontend (Node).
-# Both must pass for the workflow to be green.
+# Runs on every push to main and to the integration and review branches, and on
+# every pull request to main.
+# Three jobs: backend (Python), schema (API against the frontend types) and
+# frontend (Node). All must pass for the workflow to be green.
 
 name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, em15, 'em15-**']
   pull_request:
     branches: [main]
+
+env:
+  MLFLOW_DISABLE_TELEMETRY: "true"
 
 jobs:
   backend:
@@ -28,9 +32,18 @@ jobs:
           # statement syntax that requires mypy >= 1.9 on 3.12 (not yet pinned)
           python-version: "3.11"
           cache: "pip"
+          cache-dependency-path: |
+            constraints.txt
+            pyproject.toml
 
       - name: Install dependencies
-        run: pip install -e ".[dev]"
+        run: pip install -c constraints.txt -e ".[dev]"
+
+      - name: Every installed package is pinned
+        run: python scripts/check_pins.py constraints.txt
+
+      - name: Layer rules
+        run: lint-imports
 
       - name: ruff lint
         run: python -m ruff check src/ api/ tests/ --output-format=github
@@ -57,6 +70,40 @@ jobs:
         with:
           files: ./coverage.xml
           fail_ci_if_error: false
+
+  # Kept apart from the other jobs: it stays red from an API change until the
+  # frontend types are regenerated.
+  schema:
+    name: Schema - API against frontend types
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+          cache: "pip"
+          cache-dependency-path: |
+            constraints.txt
+            pyproject.toml
+
+      - name: Set up Node
+        uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install Python dependencies
+        run: pip install -c constraints.txt -e ".[dev]"
+
+      - name: Install the pinned type generator
+        run: cd frontend && npm ci
+
+      - name: Compare the API with frontend/src/api/schema.d.ts
+        run: python scripts/check_api_schema.py
 
   frontend:
     name: Frontend — TypeScript / ESLint / vitest

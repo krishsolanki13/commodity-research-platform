@@ -22,6 +22,7 @@ import pandas as pd
 
 from src.core.config import Config
 from src.core.ids import time_stamped_id
+from src.core.tracking import tracking
 from src.core.types import BacktestResult, PerformanceReport, TradeRecord
 
 
@@ -264,21 +265,6 @@ class RunManager:
         Reads parameters from params.json (already written by save()).
         """
         try:
-            import os
-
-            import mlflow  # noqa: PLC0415
-
-            # MLflow 3.x places the filesystem tracking backend in maintenance mode.
-            # setdefault respects an explicitly-set value while ensuring the default works.
-            os.environ.setdefault("MLFLOW_ALLOW_FILE_STORE", "true")
-        except ImportError:
-            self._logger.debug(
-                "RunManager: mlflow not installed — skipping MLflow logging for run %s",
-                run_id,
-            )
-            return
-
-        try:
             run_dir = Path(self._config.paths["runs"]) / run_id
             params_path = run_dir / "params.json"
 
@@ -295,7 +281,7 @@ class RunManager:
             asset = stored_params.get("asset", "unknown")
             experiment_name = f"{self._config.mlflow_experiment_prefix}_{asset}"
 
-            mlflow.set_tracking_uri(self._config.mlflow_tracking_uri)
+            mlflow = tracking(self._config)
             mlflow.set_experiment(experiment_name)
 
             with mlflow.start_run(run_name=run_id):
@@ -341,6 +327,11 @@ class RunManager:
                 experiment_name,
             )
 
+        except ImportError:
+            self._logger.debug(
+                "RunManager: mlflow not installed; no MLflow logging for run %s",
+                run_id,
+            )
         except Exception as exc:  # noqa: BLE001
             self._logger.warning(
                 "RunManager: MLflow logging failed for run %s — %s: %s. "
