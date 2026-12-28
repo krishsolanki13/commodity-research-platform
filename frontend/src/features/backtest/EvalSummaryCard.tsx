@@ -4,9 +4,11 @@
  */
 import { AlertTriangle } from 'lucide-react'
 import { EmptyState } from '@/components/layout/EmptyState'
+import { BlockIcirStat } from '@/components/data/BlockIcirStat'
 import { MetricStat } from '@/components/data/MetricStat'
 import { ICDecayChart } from '@/components/charts/ICDecayChart'
 import { Panel } from '@/ui/Panel'
+import { evaluatedPeriod } from '@/lib/evidence'
 import { fmt } from '@/lib/fmt'
 import type { components } from '@/api/schema'
 
@@ -57,12 +59,13 @@ export function EvalSummaryCard({
       <div className="flex flex-col gap-4">
         <div className="flex w-full justify-around">
           <MetricStat label="IC" value={evaluation.ic} format="ic" />
-          <MetricStat label="ICIR" value={evaluation.icir} format="ic" />
+          <MetricStat label="RANK IC" value={evaluation.rank_ic} format="ic" tone="neutral" />
+          <BlockIcirStat evaluation={evaluation} />
           <MetricStat label="TURNOVER" value={evaluation.turnover} format="percent" />
         </div>
         <ICDecayChart decay={evaluation.decay} height={160} />
         <p className="text-xs text-text-secondary">
-          Evaluated {fmt.isoDate(evaluation.computed_at)}
+          Evaluated {fmt.isoDate(evaluation.computed_at)} on {evaluatedPeriod(evaluation)}
         </p>
       </div>
     </Panel>

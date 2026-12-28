@@ -129,7 +129,8 @@ test.describe('Research Workbench — IC evaluation', () => {
     await openResearch(page, 'wti', 'eia_inventory')
     await evaluateSignal(page)
     await expect(page.getByText('IC Decay')).toBeVisible({ timeout: 60_000 })
-    await expect(page.getByText(/\u2212\d+\.\d+/)).toBeVisible()
+    // IC, rank IC and block ICIR can all be negative
+    await expect(page.getByText(/\u2212\d+\.\d+/).first()).toBeVisible()
     await assertNoErrorBoundary(page)
   })
 

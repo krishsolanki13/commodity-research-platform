@@ -50,7 +50,7 @@ describe('StrategyBuilder', () => {
     const parsedParams = { fast_period: 50, slow_period: 200 }
     qc.setQueryData(qk.signalEvaluate('gold', 'ema_crossover', parsedParams), goldEmaEvalFixture)
     renderStrategyBuilder(BASE_URL, qc)
-    await waitFor(() => expect(screen.getByText('ICIR')).toBeInTheDocument())
+    await waitFor(() => expect(screen.getByText('Block ICIR')).toBeInTheDocument())
   })
 
   it('?evalOverride=1 shows IC Gate override notice in EvalSummaryCard', async () => {

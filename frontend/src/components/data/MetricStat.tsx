@@ -1,8 +1,7 @@
-import { Info } from 'lucide-react'
 import { fmt } from '@/lib/fmt'
 import { tone } from '@/lib/tone'
 import { cn } from '@/lib/cn'
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/ui/tooltip'
+import { HintIcon } from '@/components/data/HintIcon'
 
 type MetricFormat =
   'percent' | 'ratio' | 'ic' | 'drawdown' | 'compactUsd' | 'fullUsd' | 'bars' | 'integer' | 'raw'
@@ -16,6 +15,8 @@ interface MetricStatProps {
   tone?: 'auto' | 'neutral'
   size?: 'md' | 'lg'
   hint?: string
+  /** Shown instead of a dash when there is no value, e.g. why it is missing. */
+  emptyText?: string
   className?: string
 }
 
@@ -71,47 +72,39 @@ export function MetricStat({
   tone: toneProp = 'auto',
   size = 'md',
   hint,
+  emptyText,
   className,
 }: MetricStatProps) {
   const color = getValueColor(value, format, toneProp)
   const isEmpty = value === null || value === undefined
 
   return (
-    <TooltipProvider delayDuration={300}>
-      <div className={cn('gap-0.5 flex flex-col', className)}>
-        {/* Label row */}
-        <div className="flex items-center gap-1">
-          <span className="text-xs uppercase tracking-wider text-text-secondary">{label}</span>
-          {hint && (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <span className="cursor-help">
-                  <Info size={12} strokeWidth={1.75} className="text-text-secondary" />
-                </span>
-              </TooltipTrigger>
-              <TooltipContent>
-                <p className="max-w-xs font-mono text-xs">{hint}</p>
-              </TooltipContent>
-            </Tooltip>
-          )}
-        </div>
+    <div className={cn('gap-0.5 flex flex-col', className)}>
+      {/* Label row */}
+      <div className="flex items-center gap-1">
+        <span className="text-xs uppercase tracking-wider text-text-secondary">{label}</span>
+        {hint && <HintIcon hint={hint} />}
+      </div>
 
-        {/* Value — strings are pre-formatted (e.g. fmt.price); render directly */}
+      {/* Value — strings are pre-formatted (e.g. fmt.price); render directly */}
+      {isEmpty && emptyText ? (
+        <span className="font-mono text-xs text-text-secondary">{emptyText}</span>
+      ) : (
         <span
           style={{ color }}
           className={cn('font-mono font-medium', size === 'lg' ? 'text-metric-lg' : 'text-metric')}
         >
           {isEmpty ? '—' : typeof value === 'string' ? value : formatValue(value, format)}
         </span>
+      )}
 
-        {/* Delta */}
-        {delta !== undefined && !isEmpty && (
-          <span style={{ color: tone.pnl(delta) }} className="font-mono text-xs">
-            {deltaFormat === 'percent' ? fmt.percent(delta) : fmt.ratio(delta)}
-          </span>
-        )}
-      </div>
-    </TooltipProvider>
+      {/* Delta */}
+      {delta !== undefined && !isEmpty && (
+        <span style={{ color: tone.pnl(delta) }} className="font-mono text-xs">
+          {deltaFormat === 'percent' ? fmt.percent(delta) : fmt.ratio(delta)}
+        </span>
+      )}
+    </div>
   )
 }
 

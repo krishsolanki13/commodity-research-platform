@@ -23,6 +23,7 @@ import { PortfolioRollingCorrelationPanel } from '@/features/portfolio/Portfolio
 import { PortfolioRegimePanel } from '@/features/portfolio/PortfolioRegimePanel'
 import { PortfolioRunSelector } from '@/features/portfolio/PortfolioRunSelector'
 import { portfolioUrlDefaults, portfolioUrlSchema } from '@/features/portfolio/portfolioUrlState'
+import { ReturnBasisNote } from '@/components/layout/ReturnBasisNote'
 import { Panel } from '@/ui/Panel'
 import {
   AlertDialog,
@@ -331,6 +332,7 @@ export function PortfolioAnalytics() {
         metrics={summary?.portfolio_metrics ?? null}
         loading={summaryQuery.isLoading}
       />
+      <ReturnBasisNote />
 
       <PortfolioEquityPanel
         equityData={equity.data ?? null}

@@ -7,6 +7,8 @@ import { EquityCurveChart } from '@/components/charts/EquityCurveChart'
 import { RollingMetricChart } from '@/components/charts/RollingMetricChart'
 import { MetricGrid } from '@/components/data/MetricGrid'
 import { LoadingSkeleton } from '@/components/layout/LoadingSkeleton'
+import { ReturnBasisNote } from '@/components/layout/ReturnBasisNote'
+import { RunRecordPanel } from '@/features/runs/RunRecordPanel'
 import type { components } from '@/api/schema'
 
 type ColumnarSeries = components['schemas']['ColumnarSeries']
@@ -72,6 +74,9 @@ export function RunOverviewTab({ runId }: RunOverviewTabProps) {
           ]}
         />
       )}
+
+      <ReturnBasisNote />
+      {runQuery.data && <RunRecordPanel run={runQuery.data} />}
 
       {/* Section 2 — Equity curve */}
       {equityQuery.isLoading ? (
