@@ -16,6 +16,7 @@ import { useValidationStatus } from '@/api/hooks/useValidationStatus'
 import { useValidationReport } from '@/api/hooks/useValidationReport'
 import { WalkForwardChart } from '@/components/charts/WalkForwardChart'
 import { ValidationSummaryTable } from '@/features/runs/ValidationSummaryTable'
+import { RequestError } from '@/components/layout/RequestError'
 import { Panel } from '@/ui/Panel'
 import { Button } from '@/ui/button'
 import { NumberInput } from '@/ui/NumberInput'
@@ -49,6 +50,7 @@ export function RunValidationTab({ asset, strategyName, parameters }: RunValidat
         parameters,
         n_splits: nSplits,
         embargo_bars: embargoBars,
+        mode: 'fixed',
       },
       {
         onSuccess: (data) => setValidationId(data.validation_run_id),
@@ -134,6 +136,7 @@ export function RunValidationTab({ asset, strategyName, parameters }: RunValidat
               >
                 {launch.isPending ? 'Launching…' : 'Launch Walk-Forward Validation'}
               </Button>
+              <RequestError error={launch.error} />
               <p className="text-xs text-text-secondary">
                 Launch walk-forward validation to compare in-sample vs out-of-sample Sharpe across
                 folds.

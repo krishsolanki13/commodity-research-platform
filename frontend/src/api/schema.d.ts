@@ -97,8 +97,10 @@ export interface paths {
          * Launch Backtest
          * @description Launch a backtest asynchronously. Returns polling run_id immediately.
          *
-         *     signal_evaluation: null is accepted without error — gate
-         *     enforcement is client-side doctrine only (ADR-007).
+         *     With evaluation_window the job evaluates the signal on that window first and
+         *     stores the numbers with the run; an evaluation that fails fails the job.
+         *     evaluation_window: null is accepted without error; gate enforcement is
+         *     client-side doctrine only (ADR-007).
          */
         post: operations["launch_backtest_api_backtests_post"];
         delete?: never;
@@ -203,7 +205,7 @@ export interface paths {
          *
          *     Scans RUNS_DIR for directories containing portfolio_summary.json.
          *     Returns runs sorted newest-first by directory name (which encodes
-         *     execution timestamp: YYYYMMDD_HHMMSS_portfolio_{strategy}).
+         *     execution timestamp: YYYYMMDD_HHMMSS-a1b2c3_portfolio_{strategy}).
          *
          *     Replaces the frontend portfolioHistory Zustand+localStorage store
          *     with a proper server-side run list.
@@ -753,6 +755,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/system/data/cot/coverage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Cot Coverage
+         * @description Dates, rows, contract code and release basis of each processed COT file.
+         */
+        get: operations["get_cot_coverage_api_system_data_cot_coverage_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/system/data/eia/coverage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Eia Coverage
+         * @description Dates, rows, series id, proxy flag and release basis of each EIA file.
+         */
+        get: operations["get_eia_coverage_api_system_data_eia_coverage_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/system/ingest": {
         parameters: {
             query?: never;
@@ -825,9 +867,10 @@ export interface paths {
         };
         /**
          * Get Curve Snapshot
-         * @description Construct the forward curve for {asset} as of the latest available date.
+         * @description Construct the forward curve for {asset}.
          *
-         *     observation_date: date.today(); builder finds nearest available data.
+         *     Without observation_date the last date with a valid chain is used. A date
+         *     without a valid chain gives chain_status no_valid_chain and no points.
          *     continuous_close: from DataLoader for basis (ADR-001 pseudo-basis).
          *     If continuous data is unavailable, basis fields are NaN → null.
          */
@@ -856,6 +899,26 @@ export interface paths {
          *     curve.points is omitted from history (too large); use /snapshot for that.
          */
         get: operations["get_curve_history_api_curves__asset__history_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/curves/{asset}/valid-dates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Curve Valid Dates
+         * @description Return every trading day on which {asset} has a valid carry chain.
+         */
+        get: operations["get_curve_valid_dates_api_curves__asset__valid_dates_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1026,19 +1089,23 @@ export interface paths {
          * Get Curve Pca
          * @description Forward curve PCA for a commodity asset.
          *
-         *     Computes principal components of the forward curve shape over time.
-         *     Results are computed on-demand — not cached.
+         *     Computes principal components of the daily log changes of the curve, each
+         *     change within one contract. Results are computed on demand, not cached.
          *
-         *     The three standard PCs for commodity curves:
-         *       PC1 (Level):     parallel shift of the entire curve
-         *       PC2 (Slope):     steepening or flattening
-         *       PC3 (Curvature): bowing of the middle relative to ends
+         *     factor_labels names each component from its loadings:
+         *       level:     every contract moves the same way
+         *       slope:     the near and far ends move against each other
+         *       curvature: the middle moves against both ends
+         *       factor k:  none of these
          *
          *     Query parameters:
          *       asset:        Asset identifier (e.g. 'gold'). Must have contract data.
          *       n_components: Number of PCs to compute (default 3).
          *       n_contracts:  Number of forward contracts to include (default 4).
          *       from_date:    Optional start date filter (ISO 8601: YYYY-MM-DD).
+         *                     Explicit dates before curve coverage return 400
+         *                     INSUFFICIENT_CURVE_COVERAGE. When omitted, defaults
+         *                     to the asset's coverage start (else a 3-year window).
          *       to_date:      Optional end date filter (ISO 8601: YYYY-MM-DD).
          */
         get: operations["get_curve_pca_api_intelligence_pca_get"];
@@ -1148,12 +1215,73 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /**
+         * AdfRow
+         * @description ADF on the 1:1 spread (known cointegrating vector) over one period.
+         */
+        AdfRow: {
+            /** Label */
+            label: string;
+            /** Start */
+            start: string;
+            /** End */
+            end: string;
+            /** N Obs */
+            n_obs: number;
+            /** Tau */
+            tau: number | null;
+            /** P Value */
+            p_value: number | null;
+        };
         /** AlignedRunSeries */
         AlignedRunSeries: {
             /** Run Id */
             run_id: string;
             equity_normalized: components["schemas"]["ColumnarSeries"];
             rolling_sharpe_63: components["schemas"]["ColumnarSeries"];
+        };
+        /**
+         * AltDataCoverage
+         * @description First and last dates, rows and release basis of one processed COT or EIA file.
+         */
+        AltDataCoverage: {
+            /** Asset */
+            asset: string;
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "cot" | "eia";
+            /** Available */
+            available: boolean;
+            /** Rows */
+            rows: number;
+            /** First Report Date */
+            first_report_date: string | null;
+            /** Last Report Date */
+            last_report_date: string | null;
+            /** First Effective Date */
+            first_effective_date: string | null;
+            /** Last Effective Date */
+            last_effective_date: string | null;
+            /** Series Id */
+            series_id: string | null;
+            /** Proxy */
+            proxy: boolean | null;
+            /** Release Verified Share */
+            release_verified_share: number | null;
+            /** Message */
+            message: string;
+        };
+        /** AltDataCoverageResponse */
+        AltDataCoverageResponse: {
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "cot" | "eia";
+            /** Assets */
+            assets: components["schemas"]["AltDataCoverage"][];
         };
         /** AssetDataStatus */
         AssetDataStatus: {
@@ -1275,12 +1403,7 @@ export interface components {
             notional_usd: number;
             /** Target Annual Vol */
             target_annual_vol?: number | null;
-            /**
-             * Signal Threshold
-             * @default 0
-             */
-            signal_threshold: number;
-            signal_evaluation?: components["schemas"]["SignalEvaluationData"] | null;
+            evaluation_window?: components["schemas"]["EvaluationWindow"] | null;
         };
         /**
          * COTDataResponse
@@ -1307,6 +1430,18 @@ export interface components {
             net_speculative?: number | null;
             /** Percentile Rank */
             percentile_rank?: number | null;
+        };
+        /**
+         * CarryChain
+         * @description How many of the dates of a carry result had a valid chain.
+         */
+        CarryChain: {
+            /** N Valid Dates */
+            n_valid_dates: number;
+            /** N Dates */
+            n_dates: number;
+            /** First Valid Date */
+            first_valid_date?: string | null;
         };
         /**
          * ColumnarSeries
@@ -1450,6 +1585,14 @@ export interface components {
             to_date: string;
             /** N Snapshots */
             n_snapshots: number;
+            /** N Dates */
+            n_dates: number;
+            /** N Valid */
+            n_valid: number;
+            /** First Valid Date */
+            first_valid_date?: string | null;
+            /** Last Valid Date */
+            last_valid_date?: string | null;
             /** Snapshots */
             snapshots: components["schemas"]["TermStructureSnapshotSummary"][];
         };
@@ -1457,14 +1600,13 @@ export interface components {
          * CurvePCAResponse
          * @description Response for GET /api/intelligence/pca.
          *
-         *     Forward curve PCA result for one asset. Factor interpretation:
-         *       PC1 (Level):     uniform loading on back-month contracts -> parallel curve shift
-         *       PC2 (Slope):     sign-alternating -> steepening/flattening
-         *       PC3 (Curvature): U-shaped -> curve bowing
+         *     PCA on the daily log changes of the forward curve of one asset. The name of
+         *     each component is in factor_labels, in the order of pc_labels. It is read from
+         *     the loadings: "level" if they share a sign, "slope" if the sign changes once
+         *     along the curve, "curvature" if it changes twice, else "factor k".
          *
-         *     factor_series and factor_index_epoch_ms have equal length (n_observation_dates).
-         *     Front-month loading (index 0 in each PC vector) is zero — correct consequence
-         *     of front-price normalization.
+         *     factor_series and factor_index_epoch_ms have equal length (n_observation_dates,
+         *     the same number as n_obs).
          */
         CurvePCAResponse: {
             /** Asset */
@@ -1493,6 +1635,16 @@ export interface components {
             factor_index_epoch_ms: number[];
             /** Pc Labels */
             pc_labels: string[];
+            /** Factor Labels */
+            factor_labels: string[];
+            /** Method */
+            method: string;
+            /** N Obs */
+            n_obs: number;
+            /** First Date */
+            first_date: string;
+            /** Last Date */
+            last_date: string;
         };
         /** CurvePointResponse */
         CurvePointResponse: {
@@ -1504,6 +1656,21 @@ export interface components {
             days_to_delivery: number;
             /** Data Date */
             data_date: string;
+        };
+        /** CurveValidDatesResponse */
+        CurveValidDatesResponse: {
+            /** Asset */
+            asset: string;
+            /** N Dates */
+            n_dates: number;
+            /** N Valid */
+            n_valid: number;
+            /** First Valid Date */
+            first_valid_date?: string | null;
+            /** Last Valid Date */
+            last_valid_date?: string | null;
+            /** Dates */
+            dates: string[];
         };
         /** DataFlag */
         DataFlag: {
@@ -1563,6 +1730,30 @@ export interface components {
             /** Surprise Zscore */
             surprise_zscore?: number | null;
         };
+        /**
+         * EvaluationWindow
+         * @description The period a launch evaluates the signal on. null is an open end.
+         */
+        EvaluationWindow: {
+            /** From Date */
+            from_date: string | null;
+            /** To Date */
+            to_date: string | null;
+        };
+        /**
+         * EvaluationWindowUsed
+         * @description The requested period of an evaluation and the bars found in it.
+         */
+        EvaluationWindowUsed: {
+            /** From Date */
+            from_date: string | null;
+            /** To Date */
+            to_date: string | null;
+            /** First Bar */
+            first_bar: string;
+            /** Last Bar */
+            last_bar: string;
+        };
         /** FeatureComputeRequest */
         FeatureComputeRequest: {
             /** Asset */
@@ -1618,8 +1809,21 @@ export interface components {
             asset: string;
             /** Observation Date */
             observation_date: string;
+            /**
+             * Chain Status
+             * @enum {string}
+             */
+            chain_status: "valid" | "no_valid_chain";
+            /** Reason */
+            reason?: ("front_not_in_store" | "second_not_in_store" | "front_too_far" | "front_stale" | "second_stale" | "non_positive_price") | null;
+            /** Date */
+            date: string;
+            /** First Valid Date */
+            first_valid_date?: string | null;
+            /** Last Valid Date */
+            last_valid_date?: string | null;
             /** Regime */
-            regime: string;
+            regime: string | null;
             /** Front Price */
             front_price: number | null;
             /** Back Price */
@@ -1729,6 +1933,20 @@ export interface components {
             description: string;
             /** Unit */
             unit?: string | null;
+            /** Choices */
+            choices?: string[] | null;
+        };
+        /**
+         * ParameterStabilityResponse
+         * @description How many folds chose one grid point.
+         */
+        ParameterStabilityResponse: {
+            /** Parameters */
+            parameters: {
+                [key: string]: unknown;
+            };
+            /** N Folds */
+            n_folds: number;
         };
         /** PortfolioAssetHeadline */
         PortfolioAssetHeadline: {
@@ -1815,10 +2033,10 @@ export interface components {
              */
             notional_usd: number;
             /**
-             * Signal Threshold
-             * @default 0
+             * Target Annual Vol
+             * @default 0.01
              */
-            signal_threshold: number;
+            target_annual_vol: number;
         };
         /** PortfolioRegimeAttributionResponse */
         PortfolioRegimeAttributionResponse: {
@@ -1854,6 +2072,20 @@ export interface components {
              */
             asset_weights: {
                 [key: string]: number;
+            };
+            /**
+             * Git Sha
+             * @default unknown
+             */
+            git_sha: string;
+            /**
+             * Dirty Flag
+             * @default false
+             */
+            dirty_flag: boolean;
+            /** Package Versions */
+            package_versions?: {
+                [key: string]: string;
             };
         };
         /** PortfolioRegimeJobRequest */
@@ -1945,6 +2177,20 @@ export interface components {
             } | null;
             /** Per Asset Headlines */
             per_asset_headlines: components["schemas"]["PortfolioAssetHeadline"][];
+            /**
+             * Git Sha
+             * @default unknown
+             */
+            git_sha: string;
+            /**
+             * Dirty Flag
+             * @default false
+             */
+            dirty_flag: boolean;
+            /** Package Versions */
+            package_versions?: {
+                [key: string]: string;
+            };
         };
         /** ProvenanceInfo */
         ProvenanceInfo: {
@@ -2060,6 +2306,20 @@ export interface components {
              * @default 0
              */
             total_days_in_run: number;
+            /**
+             * Git Sha
+             * @default unknown
+             */
+            git_sha: string;
+            /**
+             * Dirty Flag
+             * @default false
+             */
+            dirty_flag: boolean;
+            /** Package Versions */
+            package_versions?: {
+                [key: string]: string;
+            };
         };
         /**
          * RegimeMetricsResponse
@@ -2137,37 +2397,45 @@ export interface components {
              * @default historical_simulation
              */
             methodology: string;
-            /**
-             * N Backtesting Days
-             * @default 0
-             */
-            n_backtesting_days: number;
-            /**
-             * Exceptions 95
-             * @default 0
-             */
-            exceptions_95: number;
-            /**
-             * Exceptions 99
-             * @default 0
-             */
-            exceptions_99: number;
-            /** Exception Rate 95 */
-            exception_rate_95?: number | null;
-            /** Exception Rate 99 */
-            exception_rate_99?: number | null;
-            /** Kupiec Lr 99 */
-            kupiec_lr_99?: number | null;
-            /** Kupiec Pvalue 99 */
-            kupiec_pvalue_99?: number | null;
-            /** Asset Contribution To Vol */
-            asset_contribution_to_vol?: {
+            /** As Of Date */
+            as_of_date?: string | null;
+            /** N Obs */
+            n_obs?: number | null;
+            /** Portfolio Es 95 Pct */
+            portfolio_es_95_pct?: number | null;
+            /** Portfolio Es 99 Pct */
+            portfolio_es_99_pct?: number | null;
+            /** Avg Gross Notional Window */
+            avg_gross_notional_window?: number | null;
+            /** Portfolio Var 95 Pct Gross */
+            portfolio_var_95_pct_gross?: number | null;
+            /** Portfolio Var 99 Pct Gross */
+            portfolio_var_99_pct_gross?: number | null;
+            /** Portfolio Es 95 Pct Gross */
+            portfolio_es_95_pct_gross?: number | null;
+            /** Portfolio Es 99 Pct Gross */
+            portfolio_es_99_pct_gross?: number | null;
+            /** Diversification Excluded */
+            diversification_excluded?: string[];
+            var_backtest?: components["schemas"]["VarBacktestResponse"] | null;
+            /** Asset Var Backtest */
+            asset_var_backtest?: {
+                [key: string]: components["schemas"]["VarBacktestResponse"];
+            };
+            /** Asset Contribution To Vol Usd */
+            asset_contribution_to_vol_usd?: {
                 [key: string]: number;
             };
             /** Asset Contribution To Vol Pct */
             asset_contribution_to_vol_pct?: {
                 [key: string]: number;
             };
+            /** Portfolio Pnl Vol Usd */
+            portfolio_pnl_vol_usd?: number | null;
+            /** Ctr Method */
+            ctr_method?: string | null;
+            /** Ctr Excluded */
+            ctr_excluded?: string[];
         };
         /**
          * RollingCorrSeries
@@ -2316,6 +2584,9 @@ export interface components {
                 [key: string]: unknown;
             };
             evaluation: components["schemas"]["SignalEvaluationData"];
+            /** Adf Table */
+            adf_table?: components["schemas"]["AdfRow"][] | null;
+            carry_chain?: components["schemas"]["CarryChain"] | null;
         };
         /**
          * SignalEvaluationData
@@ -2344,6 +2615,13 @@ export interface components {
              * @enum {string}
              */
             ic_band: "strong" | "weak_positive" | "weak_inverse" | "inverse_meaningful" | "noise";
+            /** Rank Ic */
+            rank_ic?: number | null;
+            /** Rank Decay */
+            rank_decay?: components["schemas"]["DecayEntry"][] | null;
+            /** Icir Rolling Overlapping */
+            icir_rolling_overlapping?: number | null;
+            window?: components["schemas"]["EvaluationWindowUsed"] | null;
         };
         /** SignalGenerateRequest */
         SignalGenerateRequest: {
@@ -2374,6 +2652,7 @@ export interface components {
             bars: number;
             raw_signal: components["schemas"]["ColumnarSeries"];
             position_signal: components["schemas"]["ColumnarSeries"];
+            carry_chain?: components["schemas"]["CarryChain"] | null;
         };
         /** StrategyCatalogResponse */
         StrategyCatalogResponse: {
@@ -2452,6 +2731,20 @@ export interface components {
             computation_date: string;
             /** Runs */
             runs: components["schemas"]["SweepRunSummaryResponse"][];
+            /**
+             * Git Sha
+             * @default unknown
+             */
+            git_sha: string;
+            /**
+             * Dirty Flag
+             * @default false
+             */
+            dirty_flag: boolean;
+            /** Package Versions */
+            package_versions?: {
+                [key: string]: string;
+            };
         };
         /** SweepRunSummaryResponse */
         SweepRunSummaryResponse: {
@@ -2535,8 +2828,12 @@ export interface components {
         TermStructureSnapshotSummary: {
             /** Observation Date */
             observation_date: string;
+            /** Valid */
+            valid: boolean;
+            /** Reason */
+            reason?: ("front_not_in_store" | "second_not_in_store" | "front_too_far" | "front_stale" | "second_stale" | "non_positive_price") | null;
             /** Regime */
-            regime: string;
+            regime: string | null;
             /** Annualized Slope Pct */
             annualized_slope_pct: number | null;
             /** Roll Yield Annualized */
@@ -2676,6 +2973,16 @@ export interface components {
              * @default 10
              */
             embargo_bars: number;
+            /**
+             * Mode
+             * @default optimise
+             * @enum {string}
+             */
+            mode: "optimise" | "fixed";
+            /** Grid */
+            grid?: {
+                [key: string]: unknown;
+            }[] | null;
         };
         /**
          * ValidationReportResponse
@@ -2708,8 +3015,8 @@ export interface components {
             insample_return: number | null;
             /** Outsample Return */
             outsample_return: number | null;
-            /** Overfitting Ratio */
-            overfitting_ratio: number | null;
+            /** Median Oos Is Sharpe Ratio */
+            median_oos_is_sharpe_ratio?: number | null;
             /** Sharpe Se */
             sharpe_se: number | null;
             /** Psr */
@@ -2724,6 +3031,75 @@ export interface components {
             is_significant: boolean;
             /** Dsr Threshold */
             dsr_threshold: number;
+            /**
+             * Git Sha
+             * @default unknown
+             */
+            git_sha: string;
+            /**
+             * Dirty Flag
+             * @default false
+             */
+            dirty_flag: boolean;
+            /** Package Versions */
+            package_versions?: {
+                [key: string]: string;
+            };
+            /** N Trials Raw */
+            n_trials_raw?: number | null;
+            /** N Trials Distinct */
+            n_trials_distinct?: number | null;
+            /** N Trials Unique */
+            n_trials_unique?: number | null;
+            /** N Trials Effective */
+            n_trials_effective?: number | null;
+            /** N Trials Invalid */
+            n_trials_invalid?: number | null;
+            /** N Trials Legacy */
+            n_trials_legacy?: number | null;
+            /** Trial Sharpe Std */
+            trial_sharpe_std?: number | null;
+            /** Dsr Effective N */
+            dsr_effective_n?: number | null;
+            /** Dsr Method */
+            dsr_method?: string | null;
+            /** Sharpe Se Method */
+            sharpe_se_method?: string | null;
+            /** Trial Set Sha256 */
+            trial_set_sha256?: string | null;
+            /**
+             * Mode
+             * @default fixed
+             * @enum {string}
+             */
+            mode: "optimise" | "fixed";
+            /** Status */
+            status?: string | null;
+            /**
+             * Returns Basis
+             * @default in_sample
+             * @enum {string}
+             */
+            returns_basis: "out_of_sample" | "in_sample";
+            /** Grid */
+            grid?: {
+                [key: string]: unknown;
+            }[] | null;
+            /** Grid Sha256 */
+            grid_sha256?: string | null;
+            /** N Wfo Configs */
+            n_wfo_configs?: number | null;
+            /** Parameter Stability */
+            parameter_stability?: components["schemas"]["ParameterStabilityResponse"][];
+            /** Outsample Sortino */
+            outsample_sortino?: number | null;
+            /** Outsample Max Drawdown */
+            outsample_max_drawdown?: number | null;
+            oos_series?: components["schemas"]["ColumnarSeries"] | null;
+            /** N Folds Requested */
+            n_folds_requested?: number | null;
+            /** N Folds Valid */
+            n_folds_valid?: number | null;
         };
         /**
          * ValidationStatusResponse
@@ -2736,6 +3112,48 @@ export interface components {
             status: string;
             /** Error */
             error?: string | null;
+            /** Completed */
+            completed?: number | null;
+            /** Total */
+            total?: number | null;
+        };
+        /** VarBacktestLevelResponse */
+        VarBacktestLevelResponse: {
+            /** N */
+            n: number;
+            /** Exceptions */
+            exceptions: number;
+            /** Expected */
+            expected: number;
+            /** Kupiec Lr */
+            kupiec_lr: number;
+            /** Kupiec P */
+            kupiec_p: number;
+            /** Christoffersen Lr */
+            christoffersen_lr: number;
+            /** Christoffersen P */
+            christoffersen_p: number;
+            /** Cc Lr */
+            cc_lr: number;
+            /** Cc P */
+            cc_p: number;
+            /** Traffic Light */
+            traffic_light?: string | null;
+            /** Traffic Light Exceptions */
+            traffic_light_exceptions?: number | null;
+        };
+        /** VarBacktestResponse */
+        VarBacktestResponse: {
+            /** Status */
+            status: string;
+            /** Reason */
+            reason?: string | null;
+            /** Window */
+            window: number;
+            /** Levels */
+            levels?: {
+                [key: string]: components["schemas"]["VarBacktestLevelResponse"];
+            };
         };
         /**
          * WalkForwardFoldResponse
@@ -2759,8 +3177,16 @@ export interface components {
             train_n_trades: number;
             /** Test N Trades */
             test_n_trades: number;
-            /** Overfitting Ratio */
-            overfitting_ratio: number | null;
+            /** Oos Is Sharpe Ratio */
+            oos_is_sharpe_ratio?: number | null;
+            /** Chosen Parameters */
+            chosen_parameters?: {
+                [key: string]: unknown;
+            } | null;
+            /** Valid */
+            valid?: boolean | null;
+            /** Invalid Reason */
+            invalid_reason?: string | null;
         };
     };
     responses: never;
@@ -3891,6 +4317,46 @@ export interface operations {
             };
         };
     };
+    get_cot_coverage_api_system_data_cot_coverage_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AltDataCoverageResponse"];
+                };
+            };
+        };
+    };
+    get_eia_coverage_api_system_data_eia_coverage_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AltDataCoverageResponse"];
+                };
+            };
+        };
+    };
     trigger_ingest_api_system_ingest_post: {
         parameters: {
             query?: never;
@@ -3968,7 +4434,7 @@ export interface operations {
         parameters: {
             query?: {
                 n_contracts?: number;
-                /** @description ISO date for historical snapshot, e.g. 2025-01-01. Defaults to today when absent. */
+                /** @description ISO date for historical snapshot, e.g. 2025-01-01. Defaults to the last date with a valid chain when absent. */
                 observation_date?: string | null;
             };
             header?: never;
@@ -4023,6 +4489,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CurveHistoryResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_curve_valid_dates_api_curves__asset__valid_dates_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                asset: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CurveValidDatesResponse"];
                 };
             };
             /** @description Validation Error */

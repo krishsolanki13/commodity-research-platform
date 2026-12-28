@@ -12,7 +12,7 @@ const BASE_REQUEST = {
   slippage_ticks: 1,
   sizing_method: 'fixed_notional' as const,
   notional_usd: 100_000,
-  signal_threshold: 0,
+  target_annual_vol: 0.01,
 }
 
 describe('usePortfolioLaunch', () => {

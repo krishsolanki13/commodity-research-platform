@@ -5,7 +5,7 @@ import { usePortfolioEquity } from '@/api/hooks/usePortfolioEquity'
 import { usePortfolioRisk } from '@/api/hooks/usePortfolioRisk'
 import { usePortfolioCorrelation } from '@/api/hooks/usePortfolioCorrelation'
 import { usePortfolioAssets } from '@/api/hooks/usePortfolioAssets'
-import { usePortfolioDelete, usePortfolioRuns } from '@/api/hooks'
+import { usePortfolioDelete, usePortfolioRuns, useStrategies } from '@/api/hooks'
 import { ApiClientError } from '@/api/client'
 import { useUrlState } from '@/lib/useUrlState'
 import { cn } from '@/lib/cn'
@@ -35,13 +35,6 @@ import {
   AlertDialogTitle,
 } from '@/ui/alert-dialog'
 
-const DEFAULT_PARAMS: Record<string, Record<string, unknown>> = {
-  ema_crossover: { fast_period: 50, slow_period: 200 },
-  momentum: { lookback_period: 20, z_score_window: 63, signal_threshold: 0.5 },
-  rsi_reversion: { period: 14, oversold_threshold: 30, overbought_threshold: 70 },
-  donchian_breakout: { channel_period: 20 },
-}
-
 function isNotFoundError(error: unknown): boolean {
   return error instanceof ApiClientError && error.apiError.status === 404
 }
@@ -58,6 +51,7 @@ export function PortfolioAnalytics() {
     strategy,
     sizing_method: sizingMethod,
     initial_capital: initialCapital,
+    target_annual_vol: targetAnnualVol,
     from_date: fromDate = portfolioUrlDefaults.from_date ?? '',
     to_date: toDate = portfolioUrlDefaults.to_date ?? '',
   } = urlState
@@ -70,7 +64,8 @@ export function PortfolioAnalytics() {
   const removeRun = usePortfolioHistory((s) => s.removeRun)
   const dismissedIds = usePortfolioHistory((s) => s.dismissedIds)
 
-  const params = DEFAULT_PARAMS[strategy] ?? {}
+  const { data: catalog } = useStrategies()
+  const params = catalog?.strategies.find((s) => s.name === strategy)?.default_params ?? null
   const cleanRunId = (run_id ?? '').replace(/^poll_/, '')
   const recentRuns = (portfolioRuns.data?.runs ?? [])
     .filter((run) => !dismissedIds.includes(run.run_id))
@@ -152,6 +147,8 @@ export function PortfolioAnalytics() {
                 onSizingChange={(v) => setUrlState({ sizing_method: v })}
                 initialCapital={initialCapital}
                 onCapitalChange={(v) => setUrlState({ initial_capital: v })}
+                targetAnnualVol={targetAnnualVol}
+                onTargetAnnualVolChange={(v) => setUrlState({ target_annual_vol: v })}
                 fromDate={fromDate}
                 toDate={toDate}
                 onDateRangeChange={({ from, to }) =>
@@ -168,6 +165,7 @@ export function PortfolioAnalytics() {
                   params={params}
                   sizingMethod={sizingMethod}
                   initialCapital={initialCapital}
+                  targetAnnualVol={targetAnnualVol}
                   fromDate={fromDate}
                   toDate={toDate}
                   onLaunched={handleLaunched}

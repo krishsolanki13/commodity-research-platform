@@ -22,7 +22,11 @@ import { Button } from '@/ui/button'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/ui/tooltip'
 import type { components } from '@/api/schema'
 
-type RegimeAttributionResponse = components['schemas']['RegimeAttributionResponse']
+/** The part of an attribution answer that this panel shows. */
+type RegimeView = Pick<
+  components['schemas']['RegimeAttributionResponse'],
+  'regime_metrics' | 'regime_coverage' | 'total_days_with_regime' | 'total_days_in_run'
+>
 
 const PORTFOLIO_KEY = '__portfolio__'
 
@@ -92,14 +96,9 @@ export function PortfolioRegimePanel({ runId, assetRunIds }: PortfolioRegimePane
     isPortfolio && (jobStatus?.status === 'complete' || !!cachedResult) ? jobId : null
   )
 
-  const chartData: RegimeAttributionResponse | null = useMemo(() => {
+  const chartData: RegimeView | null = useMemo(() => {
     if (isPortfolio && portfolioData?.portfolio_regime_metrics) {
       return {
-        run_id: portfolioData.portfolio_run_id,
-        asset: 'portfolio',
-        strategy_name: '',
-        n_contracts: 4,
-        computation_date: portfolioData.computation_date ?? '',
         regime_metrics: portfolioData.portfolio_regime_metrics,
         regime_coverage: Object.fromEntries(
           Object.entries(portfolioData.portfolio_regime_metrics).map(([k, v]) => [
@@ -107,7 +106,6 @@ export function PortfolioRegimePanel({ runId, assetRunIds }: PortfolioRegimePane
             v.coverage ?? 0,
           ])
         ),
-        dominant_regime: portfolioData.dominant_regime ?? '',
         total_days_with_regime: 0,
         total_days_in_run: 0,
       }
@@ -119,7 +117,7 @@ export function PortfolioRegimePanel({ runId, assetRunIds }: PortfolioRegimePane
 
   // Hold last valid chart payload so RegimeBreakdownChart does not collapse
   // to zero height while switching assets / awaiting a new job result.
-  const lastValidMetrics = useRef<RegimeAttributionResponse | null>(null)
+  const lastValidMetrics = useRef<RegimeView | null>(null)
   useEffect(() => {
     if (selectedData) {
       lastValidMetrics.current = selectedData

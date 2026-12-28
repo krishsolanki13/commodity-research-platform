@@ -84,6 +84,35 @@ describe('client', () => {
     }
   })
 
+  // Input: a 422 of the request validation; before, the message was "HTTP 422"
+  it('uses msg and loc of a request validation error', async () => {
+    server.use(
+      http.post('http://localhost:8000/api/backtests', () =>
+        HttpResponse.json(
+          {
+            detail: [
+              { type: 'value_error', loc: ['body'], msg: 'signal_threshold is no longer accepted' },
+              {
+                type: 'int_parsing',
+                loc: ['body', 'slippage_ticks'],
+                msg: 'Input should be a number',
+              },
+            ],
+          },
+          { status: 422 }
+        )
+      )
+    )
+    const error = await client.post('/api/backtests', {}).catch((e: unknown) => e)
+    expect(error).toBeInstanceOf(ApiClientError)
+    const { apiError } = error as ApiClientError
+    expect(apiError.status).toBe(422)
+    expect(apiError.message).toBe(
+      'signal_threshold is no longer accepted; slippage_ticks: Input should be a number'
+    )
+    expect(apiError.fieldErrors).toEqual({ slippage_ticks: 'Input should be a number' })
+  })
+
   it('parses FastAPI HTTPException detail.code (INSUFFICIENT_CURVE_COVERAGE)', async () => {
     server.use(
       http.post('http://localhost:8000/api/signals/evaluate-async', () =>

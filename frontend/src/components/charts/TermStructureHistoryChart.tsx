@@ -56,7 +56,7 @@ function buildRegimeBands(
 ) {
   if (snapshots.length < 2) return []
 
-  const bands: Array<{ start: number; end: number; regime: string }> = []
+  const bands: Array<{ start: number; end: number; regime: string | null }> = []
   let currentRegime = snapshots[0].regime
   let startIdx = 0
 

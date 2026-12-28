@@ -5,6 +5,8 @@ export const curveAvailableFixture = {
 export const goldCurveSnapshotFixture = {
   asset: 'gold',
   observation_date: '2026-07-15',
+  chain_status: 'valid' as const,
+  date: '2026-07-15',
   regime: 'contango',
   front_price: 2400.5,
   back_price: 2450.2,
@@ -32,6 +34,7 @@ export const goldCurveHistoryFixture = {
     d.setMonth(BASE_DATE.getMonth() + i)
     return {
       observation_date: d.toISOString().slice(0, 10),
+      valid: true,
       regime: i % 3 === 0 ? 'backwardation' : 'contango',
       annualized_slope_pct: i % 3 === 0 ? -0.025 : 0.043,
       roll_yield_annualized: i % 3 === 0 ? 0.035 : -0.036,

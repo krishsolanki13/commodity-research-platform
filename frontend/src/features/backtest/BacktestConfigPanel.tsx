@@ -6,9 +6,16 @@ import { useState } from 'react'
 import { ParamForm } from '@/components/inputs/ParamForm'
 import { Panel } from '@/ui/Panel'
 import { cn } from '@/lib/cn'
+import { DEFAULT_TARGET_ANNUAL_VOL, describeTargetVol } from '@/lib/sizing'
 import type { components } from '@/api/schema'
 
 type ParamSpec = components['schemas']['ParamSpec']
+
+/** The field that belongs to the other sizing method, and is therefore not shown. */
+const UNUSED_FIELD: Record<BacktestConfig['sizing_method'], string> = {
+  fixed_notional: 'target_annual_vol',
+  volatility_scaled: 'notional_usd',
+}
 
 export interface BacktestConfig {
   initial_capital: number
@@ -16,7 +23,7 @@ export interface BacktestConfig {
   slippage_ticks: number
   sizing_method: 'fixed_notional' | 'volatility_scaled'
   notional_usd: number
-  signal_threshold: number
+  target_annual_vol: number
 }
 
 const BACKTEST_CONFIG_SCHEMA: ParamSpec[] = [
@@ -57,22 +64,22 @@ const BACKTEST_CONFIG_SCHEMA: ParamSpec[] = [
     unit: 'USD',
   },
   {
-    name: 'signal_threshold',
+    name: 'target_annual_vol',
     kind: 'float',
-    default: 0.0,
-    min: -1.0,
-    max: 1.0,
-    description: 'Signal threshold',
+    default: DEFAULT_TARGET_ANNUAL_VOL,
+    min: 0.001,
+    max: 1,
+    description: 'Target volatility a year per asset (volatility scaling)',
   },
 ]
 
-const DEFAULT_CONFIG: BacktestConfig = {
+export const DEFAULT_BACKTEST_CONFIG: BacktestConfig = {
   initial_capital: 1_000_000,
   commission_per_trade: 5.0,
   slippage_ticks: 1,
   sizing_method: 'fixed_notional',
   notional_usd: 100_000,
-  signal_threshold: 0.0,
+  target_annual_vol: DEFAULT_TARGET_ANNUAL_VOL,
 }
 
 interface BacktestConfigPanelProps {
@@ -90,7 +97,7 @@ export function BacktestConfigPanel({
   onChange,
   className,
 }: BacktestConfigPanelProps) {
-  const [config, setConfig] = useState<BacktestConfig>(DEFAULT_CONFIG)
+  const [config, setConfig] = useState<BacktestConfig>(DEFAULT_BACKTEST_CONFIG)
 
   function updateConfig(next: BacktestConfig) {
     setConfig(next)
@@ -108,24 +115,16 @@ export function BacktestConfigPanel({
       commission_per_trade: Number(values.commission_per_trade ?? config.commission_per_trade),
       slippage_ticks: Number(values.slippage_ticks ?? config.slippage_ticks),
       notional_usd: Number(values.notional_usd ?? config.notional_usd),
-      signal_threshold: Number(values.signal_threshold ?? config.signal_threshold),
+      target_annual_vol: Number(values.target_annual_vol ?? config.target_annual_vol),
     })
   }
 
-  const visibleSchema =
-    config.sizing_method === 'volatility_scaled'
-      ? BACKTEST_CONFIG_SCHEMA.filter((s) => s.name !== 'notional_usd')
-      : BACKTEST_CONFIG_SCHEMA
-
-  const formValues: Record<string, unknown> = {
-    initial_capital: config.initial_capital,
-    commission_per_trade: config.commission_per_trade,
-    slippage_ticks: config.slippage_ticks,
-    signal_threshold: config.signal_threshold,
-  }
-  if (config.sizing_method === 'fixed_notional') {
-    formValues.notional_usd = config.notional_usd
-  }
+  const visibleSchema = BACKTEST_CONFIG_SCHEMA.filter(
+    (s) => s.name !== UNUSED_FIELD[config.sizing_method]
+  )
+  const formValues: Record<string, unknown> = Object.fromEntries(
+    visibleSchema.map((s) => [s.name, config[s.name as keyof BacktestConfig]])
+  )
 
   const hasPeriods = params.fast_period != null && params.slow_period != null
 
@@ -174,6 +173,12 @@ export function BacktestConfigPanel({
         </div>
 
         <ParamForm schema={visibleSchema} values={formValues} onChange={handleParamChange} />
+
+        {config.sizing_method === 'volatility_scaled' && (
+          <p className="font-mono text-xs text-text-secondary">
+            Target volatility: {describeTargetVol(config.target_annual_vol)}
+          </p>
+        )}
       </div>
     </Panel>
   )

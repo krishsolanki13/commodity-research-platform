@@ -5,6 +5,7 @@
 import { useEffect, useState } from 'react'
 import { useBacktestLaunch, useBacktestStatus } from '@/api/hooks'
 import { ErrorState } from '@/components/layout/ErrorState'
+import { RequestError } from '@/components/layout/RequestError'
 import { Panel } from '@/ui/Panel'
 import { Button } from '@/ui/button'
 import type { BacktestConfig } from './BacktestConfigPanel'
@@ -44,21 +45,23 @@ export function LaunchPanel({
   }, [launchTime])
 
   useEffect(() => {
+    // The identifier of the stored run differs from the launch identifier; only the status
+    // answer knows it
     if (status.data?.status === 'complete' && pollingRunId) {
-      // Prefer a clean artifact id from status when present; else strip poll_ prefix
-      const statusRunId = status.data.run_id
-      const artifactId = (
-        statusRunId && !statusRunId.startsWith('poll_') ? statusRunId : pollingRunId
-      ).replace(/^poll_/, '')
-      onLaunched(artifactId)
+      onLaunched(status.data.run_id)
     }
   }, [status.data?.status, status.data?.run_id, pollingRunId, onLaunched])
 
   async function handleLaunch() {
-    const result = await launch.mutateAsync(launchRequest)
-    setPollingRunId(result.run_id)
-    setLaunchTime(Date.now())
-    setElapsed(0)
+    try {
+      const result = await launch.mutateAsync(launchRequest)
+      setPollingRunId(result.run_id)
+      setLaunchTime(Date.now())
+      setElapsed(0)
+    } catch {
+      // Shown below the button through launch.error
+      setPollingRunId(null)
+    }
   }
 
   function handleTryAgain() {
@@ -77,6 +80,8 @@ export function LaunchPanel({
         <Button variant="primary" onClick={() => void handleLaunch()} disabled={buttonDisabled}>
           {launch.isPending ? 'Launching…' : 'Launch Backtest'}
         </Button>
+
+        <RequestError error={launch.error} />
 
         {isPolling && pollStatus === 'queued' && (
           <div className="mt-3 flex items-center gap-2 text-sm">

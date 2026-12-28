@@ -54,14 +54,14 @@ function baseReport(
         test_max_dd: -0.09,
         train_n_trades: 40,
         test_n_trades: 12,
-        overfitting_ratio: 0.84,
+        oos_is_sharpe_ratio: 0.84,
       },
     ],
     insample_sharpe: 0.5,
     outsample_sharpe: 0.45,
     insample_return: 0.1,
     outsample_return: 0.09,
-    overfitting_ratio: 0.9,
+    median_oos_is_sharpe_ratio: 0.9,
     sharpe_se: 0.1,
     psr: 0.8,
     n_trials: 1,
@@ -69,6 +69,10 @@ function baseReport(
     dsr: 0.7,
     is_significant: true,
     dsr_threshold: 0.95,
+    git_sha: '0458306e',
+    dirty_flag: false,
+    mode: 'fixed',
+    returns_basis: 'in_sample',
     ...overrides,
   }
 }
@@ -108,7 +112,7 @@ describe('ValidationSummaryTable', () => {
     expect(screen.getByText('Total Return')).toBeInTheDocument()
     expect(screen.getByText('Max Drawdown')).toBeInTheDocument()
     expect(screen.getByText('N Trades')).toBeInTheDocument()
-    expect(screen.getByText('Overfitting Ratio')).toBeInTheDocument()
+    expect(screen.getByText('Median test/train Sharpe')).toBeInTheDocument()
     expect(screen.getByText('PSR')).toBeInTheDocument()
     expect(screen.getByText('DSR')).toBeInTheDocument()
   })

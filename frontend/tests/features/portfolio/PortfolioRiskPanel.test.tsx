@@ -44,14 +44,7 @@ function baseRisk(overrides: Partial<RiskReportResponse> = {}): RiskReportRespon
     portfolio_diversification_benefit: 1.42,
     lookback_days: 252,
     methodology: 'historical_simulation',
-    n_backtesting_days: 250,
-    exceptions_95: 12,
-    exceptions_99: 2,
-    exception_rate_95: 0.048,
-    exception_rate_99: 0.008,
-    kupiec_lr_99: 0.5,
-    kupiec_pvalue_99: 0.1,
-    asset_contribution_to_vol: { gold: 0.01 },
+    asset_contribution_to_vol_usd: { gold: 10_000 },
     asset_contribution_to_vol_pct: mockContribution,
     ...overrides,
   }
@@ -71,27 +64,9 @@ describe('ContributionToRiskChart', () => {
   })
 })
 
-describe('PortfolioRiskPanel Kupiec row', () => {
-  it('shows "✓ Calibrated" when kupiec_pvalue_99 = 0.10', () => {
-    render(<PortfolioRiskPanel risk={baseRisk({ kupiec_pvalue_99: 0.1 })} />, {
-      wrapper: Wrapper,
-    })
-    expect(screen.getByText('✓ Calibrated')).toBeInTheDocument()
-  })
-
-  it('shows "✗ Miscalibrated" when kupiec_pvalue_99 = 0.02', () => {
-    render(<PortfolioRiskPanel risk={baseRisk({ kupiec_pvalue_99: 0.02 })} />, {
-      wrapper: Wrapper,
-    })
-    expect(screen.getByText('✗ Miscalibrated')).toBeInTheDocument()
-  })
-
-  it('shows em-dash when kupiec_pvalue_99 = null', () => {
-    render(<PortfolioRiskPanel risk={baseRisk({ kupiec_pvalue_99: null })} />, {
-      wrapper: Wrapper,
-    })
-    const calibration = screen.getByText('CALIBRATION').closest('div')
-    expect(calibration).toBeTruthy()
-    expect(calibration!.querySelector('.cursor-help')).toHaveTextContent('—')
+describe('PortfolioRiskPanel', () => {
+  it('renders the value at risk of a report', () => {
+    render(<PortfolioRiskPanel risk={baseRisk()} />, { wrapper: Wrapper })
+    expect(screen.getByText('VAR 99%')).toBeInTheDocument()
   })
 })

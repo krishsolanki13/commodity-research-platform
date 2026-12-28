@@ -13,15 +13,20 @@ const STRATEGIES = [
     id: 'momentum',
     asset: 'gold',
     display: 'Momentum',
-    params: ['lookback_period', 'z_score_window'],
-    defaults: { lookback_period: 20, z_score_window: 63, signal_threshold: 0.5 },
+    params: ['lookback_period', 'z_score_window', 'entry_threshold', 'exit_threshold'],
+    defaults: {
+      lookback_period: 20,
+      z_score_window: 63,
+      entry_threshold: 0.5,
+      exit_threshold: 0,
+    },
   },
   {
     id: 'rsi_reversion',
     asset: 'gold',
     display: 'RSI Reversion',
-    params: ['period', 'oversold_threshold', 'overbought_threshold'],
-    defaults: { period: 14, oversold_threshold: 30, overbought_threshold: 70 },
+    params: ['period', 'oversold_threshold', 'overbought_threshold', 'exit_level'],
+    defaults: { period: 14, oversold_threshold: 30, overbought_threshold: 70, exit_level: 50 },
   },
   {
     id: 'donchian_breakout',
@@ -90,7 +95,15 @@ test.describe('Strategy parameter panels', () => {
     await expect(page.getByRole('button', { name: /WTI-Brent Spread/i }).first()).toBeVisible({
       timeout: 15_000,
     })
-    for (const param of ['lookback', 'threshold']) {
+    // The link holds two of the six parameters; the form fills the others from the catalog
+    for (const param of [
+      'lookback',
+      'threshold',
+      'exit_threshold',
+      'gate',
+      'gate_alpha',
+      'gate_min_obs',
+    ]) {
       await expect(page.locator(`#${param}`)).toBeVisible({ timeout: 15_000 })
     }
     await assertNoErrorBoundary(page)

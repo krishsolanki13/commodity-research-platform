@@ -2,6 +2,7 @@ import { useEffect, useState, useRef } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
 import { safeJsonParse } from '@/lib/json'
+import { sameParams } from '@/lib/params'
 import { ApiClientError } from '@/api/client'
 import { qk } from '@/api/queryKeys'
 import { useAssetOhlcv } from '@/api/hooks/useAssetOhlcv'
@@ -85,6 +86,7 @@ export default function ResearchWorkbenchScreen() {
   const [evaluateProgress, setEvaluateProgress] = useState<EvaluateProgress | null>(null)
   const [evalError, setEvalError] = useState<string | null>(null)
   const [lastEvaluatedConfigHash, setLastEvaluatedConfigHash] = useState<string | null>(null)
+  const [evaluatedParams, setEvaluatedParams] = useState<Record<string, unknown>>({})
   const [canEvaluate, setCanEvaluate] = useState(false)
   const [evaluateReason, setEvaluateReason] = useState<string | null>(null)
   const [hasEvaluated, setHasEvaluated] = useState(false)
@@ -233,6 +235,7 @@ export default function ResearchWorkbenchScreen() {
       fromDate: p.fromDate,
       toDate: p.toDate,
     })
+    setEvaluatedParams(p.params)
     setEvaluating(true)
     setEvaluateProgress(null)
     progressRef.current = null
@@ -299,7 +302,6 @@ export default function ResearchWorkbenchScreen() {
               onEvaluateReady={(trigger) => {
                 evaluateTriggerRef.current = trigger
               }}
-              evalError={evalError}
             />
           </div>
 
@@ -314,6 +316,14 @@ export default function ResearchWorkbenchScreen() {
                 >
                   {evaluating ? progressLabel : 'Evaluate signal'}
                 </Button>
+                {evalError && (
+                  <div
+                    role="alert"
+                    className="rounded border border-loss bg-loss-fill px-3 py-2 text-sm text-loss"
+                  >
+                    {evalError}
+                  </div>
+                )}
                 {evaluating && (
                   <div className="font-mono text-sm text-text-secondary">
                     {showQueued ? 'Queued...' : `Evaluating... ${elapsed}s`}
@@ -364,7 +374,12 @@ export default function ResearchWorkbenchScreen() {
 
       <div className="shrink-0 border-t border-border-default">
         <WorkbenchICGateStrip
-          evaluation={evaluationResult?.evaluation.evaluation ?? null}
+          evaluation={
+            // Parameters edited after an evaluation make a signal that has none yet
+            sameParams(evaluatedParams, parsedParams)
+              ? (evaluationResult?.evaluation.evaluation ?? null)
+              : null
+          }
           evaluating={evaluating}
           asset={asset}
           strategy={strategy}

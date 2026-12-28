@@ -1,17 +1,11 @@
 import { cn } from '@/lib/cn'
 import { percent } from '@/lib/fmt'
+import { shortPortfolioName } from '@/lib/run-id'
 import { useUrlState } from '@/lib/useUrlState'
 import { usePortfolioRuns } from '@/api/hooks/usePortfolioRuns'
 import { usePortfolioHistory } from '@/stores/portfolioHistory'
 import { portfolioUrlDefaults, portfolioUrlSchema } from '@/features/portfolio/portfolioUrlState'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/ui/select'
-
-/** Strip poll_ + timestamp portfolio prefix when present; else bare timestamp prefix. */
-function shortRunName(runId: string): string {
-  return (runId ?? '')
-    .replace(/^poll_\d{8}_\d{6}_portfolio_/, '')
-    .replace(/^\d{8}_\d{6}_portfolio_/, '')
-}
 
 export function PortfolioRunSelector() {
   const { data, isLoading, isError } = usePortfolioRuns()
@@ -36,7 +30,7 @@ export function PortfolioRunSelector() {
           >
             <div className="flex w-full items-center justify-between gap-3">
               <span className="max-w-[160px] truncate font-mono text-xs">
-                {run.strategy_name ?? shortRunName(run.run_id)}
+                {run.strategy_name ?? shortPortfolioName(run.run_id)}
               </span>
               <span
                 className={cn(

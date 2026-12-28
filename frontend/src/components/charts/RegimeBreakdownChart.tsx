@@ -18,15 +18,16 @@ import { resolveCssVar, toRgba, useChartTheme, type EChartsTheme } from '@/lib/c
 import { dec, pct } from '@/lib/fmt'
 import type { components } from '@/api/schema'
 
-type RegimeAttributionResponse = components['schemas']['RegimeAttributionResponse']
+/** What the chart draws; the answers for one asset and for a portfolio both hold it. */
+type RegimeMetrics = Pick<components['schemas']['RegimeAttributionResponse'], 'regime_metrics'>
 
 interface RegimeBreakdownChartProps {
-  data: RegimeAttributionResponse
+  data: RegimeMetrics
   loading?: boolean
 }
 
 interface InnerProps {
-  data: RegimeAttributionResponse
+  data: RegimeMetrics
   theme: EChartsTheme
 }
 

@@ -8,7 +8,7 @@ type SignalGenerateResponse = components['schemas']['SignalGenerateResponse']
 const goldSignalFixture: SignalGenerateResponse = {
   asset: 'gold',
   strategy: 'ema_crossover',
-  params: { fast_period: 50, slow_period: 200, signal_threshold: 0.0 },
+  params: { fast_period: 50, slow_period: 200 },
   bars: 3,
   raw_signal: {
     index: [1609459200000, 1609545600000, 1609632000000],

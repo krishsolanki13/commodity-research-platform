@@ -173,7 +173,12 @@ test.describe('Backtest lifecycle', () => {
   }) => {
     test.setTimeout(180_000)
     const momentumParams = encodeURIComponent(
-      JSON.stringify({ lookback_period: 20, z_score_window: 63, signal_threshold: 0.5 })
+      JSON.stringify({
+        lookback_period: 20,
+        z_score_window: 63,
+        entry_threshold: 0.5,
+        exit_threshold: 0,
+      })
     )
     await page.goto(
       `/backtest/new?asset=gold&strategy=momentum&evalOverride=1&params=${momentumParams}`

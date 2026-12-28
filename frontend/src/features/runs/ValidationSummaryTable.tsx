@@ -4,7 +4,7 @@
  * Schema field names (flat):
  *   insample_sharpe / outsample_sharpe
  *   insample_return / outsample_return
- *   overfitting_ratio, psr, dsr (report-level singles)
+ *   median_oos_is_sharpe_ratio, psr, dsr (report-level singles)
  *
  * Max drawdown and n_trades are fold-level only — aggregated here from folds.
  * Win rate is not present in ValidationReportResponse — omitted.
@@ -76,10 +76,10 @@ const ROWS: RowDef[] = [
     }),
   },
   {
-    label: 'Overfitting Ratio',
+    label: 'Median test/train Sharpe',
     format: (v) => dec(v, 2),
     higherIsBetter: false,
-    get: (r) => ({ isVal: null, oosVal: r.overfitting_ratio }),
+    get: (r) => ({ isVal: null, oosVal: r.median_oos_is_sharpe_ratio ?? null }),
   },
   {
     label: 'PSR',

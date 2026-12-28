@@ -18,6 +18,27 @@ export class ApiClientError extends Error {
   }
 }
 
+interface ValidationItem {
+  msg?: string
+  loc?: (string | number)[]
+}
+
+/** Path of the refused field, without the leading "body" or "query". Empty for the whole body. */
+function fieldOf(item: ValidationItem): string {
+  return (item.loc ?? []).slice(1).join('.')
+}
+
+/** The sentence of one entry of a FastAPI validation error, with its field when it has one. */
+function sentenceOf(item: ValidationItem): string {
+  const field = fieldOf(item)
+  return field ? `${field}: ${item.msg ?? ''}` : (item.msg ?? '')
+}
+
+/** Text to show a user for a refused or failed request. */
+export function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : 'Unknown error'
+}
+
 async function request<T>(path: string, options?: RequestInit): Promise<T> {
   const url = `${BASE_URL}${path}`
 
@@ -63,18 +84,35 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
           })
         : undefined
 
+    // Request validation answers with a list: {detail: [{msg, loc}]}
+    const validation = Array.isArray(envelope.detail)
+      ? (envelope.detail as ValidationItem[]).filter((item) => !!item?.msg)
+      : []
+    const validationFields = Object.fromEntries(
+      validation.filter((item) => fieldOf(item)).map((item) => [fieldOf(item), item.msg ?? ''])
+    )
+
     throw new ApiClientError({
-      code: envelope.error?.code ?? fastapiDetail?.code ?? 'UNKNOWN',
+      code:
+        envelope.error?.code ??
+        fastapiDetail?.code ??
+        (validation.length > 0 ? 'VALIDATION_ERROR' : 'UNKNOWN'),
       message:
         envelope.error?.message ??
         fastapiDetail?.message ??
-        (typeof envelope.detail === 'string' ? envelope.detail : `HTTP ${response.status}`),
+        (validation.length > 0
+          ? validation.map(sentenceOf).join('; ')
+          : typeof envelope.detail === 'string'
+            ? envelope.detail
+            : `HTTP ${response.status}`),
       detail:
         envelope.error?.detail ??
         (typeof envelope.detail === 'string'
           ? envelope.detail
           : fastapiDetail?.curve_coverage_start),
-      fieldErrors: envelope.error?.field_errors,
+      fieldErrors:
+        envelope.error?.field_errors ??
+        (Object.keys(validationFields).length > 0 ? validationFields : undefined),
       status: response.status,
     })
   }

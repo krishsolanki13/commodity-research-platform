@@ -14,6 +14,7 @@ import { AssetSelector } from '@/components/inputs/AssetSelector'
 import { SweepParamGridBuilder } from '@/features/sweeps/SweepParamGridBuilder'
 import { SweepResultsTable } from '@/features/sweeps/SweepResultsTable'
 import { ParallelCoordinatesChart } from '@/components/charts/ParallelCoordinatesChart'
+import { RequestError } from '@/components/layout/RequestError'
 import { Panel } from '@/ui/Panel'
 import { Button } from '@/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/ui/select'
@@ -227,6 +228,8 @@ export function SweepExplorer() {
               >
                 {launch.isPending ? 'Launching…' : 'Launch Sweep'}
               </Button>
+
+              <RequestError error={launch.error} />
 
               {activeSweepId && status?.status === 'queued' && (
                 <p className="mt-4 text-center text-sm text-text-secondary">Queued…</p>

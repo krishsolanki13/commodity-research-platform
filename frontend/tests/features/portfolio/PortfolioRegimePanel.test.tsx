@@ -62,6 +62,9 @@ function mockRegimeData(
     dominant_regime: 'contango',
     total_days_with_regime: 230,
     total_days_in_run: 250,
+    git_sha: '0458306e',
+    dirty_flag: false,
+    package_versions: {},
     ...overrides,
   }
 }

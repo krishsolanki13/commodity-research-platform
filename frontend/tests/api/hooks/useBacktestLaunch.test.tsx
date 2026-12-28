@@ -29,7 +29,6 @@ const BASE_REQUEST = {
   slippage_ticks: 1,
   sizing_method: 'fixed_notional' as const,
   notional_usd: 100_000,
-  signal_threshold: 0,
 }
 
 describe('useBacktestLaunch', () => {
@@ -62,7 +61,7 @@ describe('useBacktestLaunch', () => {
     await waitFor(() => expect(invalidateSpy).toHaveBeenCalled())
   })
 
-  it('sends signal_evaluation: null in request body when IC Gate is overridden', async () => {
+  it('sends evaluation_window: null in request body when IC Gate is overridden', async () => {
     let capturedBody: Record<string, unknown> = {}
 
     server.use(
@@ -80,10 +79,10 @@ describe('useBacktestLaunch', () => {
     await act(async () => {
       await result.current.mutateAsync({
         ...BASE_REQUEST,
-        signal_evaluation: null,
+        evaluation_window: null,
       })
     })
 
-    expect(capturedBody.signal_evaluation).toBeNull()
+    expect(capturedBody.evaluation_window).toBeNull()
   })
 })

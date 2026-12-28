@@ -32,13 +32,20 @@ test.describe('Research Workbench (S3)', () => {
 
 const STRATEGY_PARAMS: Record<string, Record<string, unknown>> = {
   ema_crossover: { fast_period: 50, slow_period: 200 },
-  momentum: { lookback_period: 20, z_score_window: 63, signal_threshold: 0.5 },
-  rsi_reversion: { period: 14, oversold_threshold: 30, overbought_threshold: 70 },
+  momentum: { lookback_period: 20, z_score_window: 63, entry_threshold: 0.5, exit_threshold: 0 },
+  rsi_reversion: { period: 14, oversold_threshold: 30, overbought_threshold: 70, exit_level: 50 },
   donchian_breakout: { channel_period: 20 },
   carry: { threshold: 0.0, n_contracts: 4 },
   cot_positioning: { upper_pct: 80.0, lower_pct: 20.0 },
   eia_inventory: { threshold: 1.0 },
-  wti_brent_spread: { lookback: 63, threshold: 1.0 },
+  wti_brent_spread: {
+    lookback: 63,
+    threshold: 1.0,
+    exit_threshold: 0.0,
+    gate: 'expanding',
+    gate_alpha: 0.05,
+    gate_min_obs: 252,
+  },
 }
 
 async function openResearch(page: Page, asset: string, strategy: string) {
