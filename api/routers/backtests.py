@@ -182,11 +182,13 @@ def _run_backtest_task(polling_run_id: str, request: BacktestLaunchRequest) -> N
         )
 
         sizer: VolatilityScaledSizer | FixedNotionalSizer
-        if (
-            request.sizing_method == "volatility_scaled"
-            and request.target_annual_vol is not None
-        ):
-            sizer = VolatilityScaledSizer(target_annual_vol=request.target_annual_vol)
+        if request.sizing_method == "volatility_scaled":
+            # Without a target the sizer's own default applies, as for a portfolio.
+            sizer = (
+                VolatilityScaledSizer()
+                if request.target_annual_vol is None
+                else VolatilityScaledSizer(target_annual_vol=request.target_annual_vol)
+            )
         else:
             sizer = FixedNotionalSizer(notional_usd=request.notional_usd)
 
