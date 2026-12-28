@@ -56,11 +56,9 @@ describe('COTDataPanel', () => {
     render(<COTDataPanel asset="brent" />, { wrapper: Wrapper })
     expect(screen.getByText('No COT data available')).toBeInTheDocument()
     expect(
-      screen.getByText(/CFTC COT reports cover NYMEX-listed contracts only/i),
+      screen.getByText('No positioning reports are stored for this asset.'),
     ).toBeInTheDocument()
-    expect(
-      screen.getByText(/Brent Crude trades on ICE London/i),
-    ).toBeInTheDocument()
+    expect(screen.queryByText(/ICE London/i)).not.toBeInTheDocument()
     expect(screen.queryByText(/acquire_cot_data/i)).not.toBeInTheDocument()
   })
 })

@@ -18,6 +18,7 @@ import { qk } from '@/api/queryKeys'
 import { RegimeBreakdownChart } from '@/components/charts/RegimeBreakdownChart'
 import { displayName } from '@/lib/commodity'
 import { pct } from '@/lib/fmt'
+import { regimeText } from '@/lib/regime'
 import { Button } from '@/ui/button'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/ui/tooltip'
 import type { components } from '@/api/schema'
@@ -40,10 +41,6 @@ const REGIME_TEXT_CLASS: Record<string, string> = {
   contango: 'text-warn',
   backwardation: 'text-gain',
   flat: 'text-text-secondary',
-}
-
-function capitalize(s: string): string {
-  return s.length === 0 ? s : s[0].toUpperCase() + s.slice(1)
 }
 
 export function PortfolioRegimePanel({ runId, assetRunIds }: PortfolioRegimePanelProps) {
@@ -194,8 +191,8 @@ export function PortfolioRegimePanel({ runId, assetRunIds }: PortfolioRegimePane
         >
           <option value={PORTFOLIO_KEY}>
             Portfolio Combined
-            {shouldFetch && selectedData && isPortfolio && dominantRegime
-              ? ` — ${capitalize(dominantRegime)}`
+            {shouldFetch && selectedData && isPortfolio && dominantRegime != null
+              ? ` — ${regimeText(dominantRegime)}`
               : shouldFetch && isComputing && isPortfolio
                 ? ' — loading…'
                 : ''}
@@ -203,8 +200,8 @@ export function PortfolioRegimePanel({ runId, assetRunIds }: PortfolioRegimePane
           {availableAssets.map((a) => (
             <option key={a} value={a}>
               {displayName(a)}
-              {shouldFetch && selectedData && effectiveAsset === a && dominantRegime
-                ? ` — ${capitalize(dominantRegime)}`
+              {shouldFetch && selectedData && effectiveAsset === a && dominantRegime != null
+                ? ` — ${regimeText(dominantRegime)}`
                 : shouldFetch && isComputing && effectiveAsset === a
                   ? ' — loading…'
                   : ''}
@@ -286,7 +283,7 @@ export function PortfolioRegimePanel({ runId, assetRunIds }: PortfolioRegimePane
                       key={regime}
                       className={`font-medium ${REGIME_TEXT_CLASS[regime] ?? 'text-text-secondary'}`}
                     >
-                      {capitalize(regime)} {pct(fraction, 0)}
+                      {regimeText(regime)} {pct(fraction, 0)}
                     </span>
                   ))}
                 </>
@@ -307,7 +304,7 @@ export function PortfolioRegimePanel({ runId, assetRunIds }: PortfolioRegimePane
                       key={regime}
                       className={`font-medium ${REGIME_TEXT_CLASS[regime] ?? 'text-text-secondary'}`}
                     >
-                      {capitalize(regime)} {pct(fraction, 0)}
+                      {regimeText(regime)} {pct(fraction, 0)}
                     </span>
                   ))}
                 </>

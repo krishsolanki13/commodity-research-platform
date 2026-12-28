@@ -40,4 +40,16 @@ describe('RegimeBadge', () => {
       badge.style.paddingLeft !== ''
     expect(hasPadding).toBe(true)
   })
+
+  // Input: values that are no regime, or one this version does not know
+  it.each([
+    ['insufficient', 'Not enough curve data', 'Not enough curve data'],
+    ['', 'Not enough curve data', 'Not enough curve data'],
+    ['super_contango', 'SUPER_CONTANGO', 'super_contango regime'],
+  ])('has a text for %j', (regime, text, label) => {
+    const { container } = render(<RegimeBadge regime={regime} />)
+    const badge = container.firstChild as HTMLElement
+    expect(badge.textContent).toBe(text)
+    expect(badge.getAttribute('aria-label')).toBe(label)
+  })
 })

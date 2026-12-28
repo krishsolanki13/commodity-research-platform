@@ -154,11 +154,13 @@ test.describe('Research Workbench — IC evaluation', () => {
     await assertNoErrorBoundary(page)
   })
 
-  test('COT Positioning Brent — result appears without error', async ({ page }) => {
+  test('COT Positioning Brent — IC result appears', async ({ page }) => {
     test.setTimeout(90_000)
     await openResearch(page, 'brent', 'cot_positioning')
     await evaluateSignal(page)
-    await expect(page.getByText(/^IC$/).first()).toBeVisible({ timeout: 60_000 })
+    // Brent has positioning reports, so the evaluation gives a decay chart
+    await expect(page.getByText('IC Decay')).toBeVisible({ timeout: 60_000 })
+    await expect(page.getByText(/^IC$/).first()).toBeVisible()
     await assertNoErrorBoundary(page)
   })
 })

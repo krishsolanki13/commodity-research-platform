@@ -68,6 +68,7 @@ export const qk = {
     ['curves', asset, 'snapshot', { nContracts, observationDate }] as const,
   curveHistory: (asset: string, from: string, to: string, nContracts: number) =>
     ['curves', asset, 'history', { from, to, nContracts }] as const,
+  curveValidDates: (asset: string) => ['curves', asset, 'valid-dates'] as const,
 
   validation: {
     status: (id: string) => ['validation', id, 'status'] as const,
@@ -95,4 +96,5 @@ export const qk = {
     ['curve-pca', asset, nComponents, nContracts, from, to] as const,
   cotData: (asset: string) => ['cot-data', asset] as const,
   eiaData: (asset: string) => ['eia-data', asset] as const,
+  altDataCoverage: (source: 'cot' | 'eia') => ['alt-data-coverage', source] as const,
 } as const

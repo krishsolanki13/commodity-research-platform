@@ -29,6 +29,11 @@ export const goldCurveHistoryFixture = {
   asset: 'gold',
   from_date: '2025-07-15',
   to_date: '2026-07-15',
+  n_snapshots: 10,
+  n_dates: 10,
+  n_valid: 10,
+  first_valid_date: '2025-07-15',
+  last_valid_date: '2026-04-15',
   snapshots: Array.from({ length: 10 }, (_, i) => {
     const d = new Date(BASE_DATE)
     d.setMonth(BASE_DATE.getMonth() + i)
@@ -43,4 +48,14 @@ export const goldCurveHistoryFixture = {
       n_contracts: 4,
     }
   }),
+}
+
+/** Valid on 3 and 5 June, not on 4 June. */
+export const goldValidDatesFixture = {
+  asset: 'gold',
+  n_dates: 4,
+  n_valid: 3,
+  first_valid_date: '2026-05-29',
+  last_valid_date: '2026-06-05',
+  dates: ['2026-05-29', '2026-06-03', '2026-06-05'],
 }

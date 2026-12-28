@@ -2,7 +2,7 @@ import { cn } from '@/lib/cn'
 import { percent } from '@/lib/fmt'
 import { RegimeBadge } from '@/components/data/RegimeBadge'
 import { useCurveSnapshot } from '@/api/hooks/useCurveSnapshot'
-import type { Regime } from '@/lib/tone'
+import { hasValidChain } from '@/lib/curve'
 
 interface RegimeContextChipProps {
   asset: string
@@ -14,7 +14,7 @@ export function RegimeContextChip({ asset, compact = false }: RegimeContextChipP
 
   // Fail silently — chip is supplementary context only.
   // Must return null for: loading, error, no data. No spinners, no error messages.
-  if (isLoading || !data) return null
+  if (isLoading || !data || !hasValidChain(data) || data.regime === null) return null
 
   return (
     <div
@@ -23,7 +23,7 @@ export function RegimeContextChip({ asset, compact = false }: RegimeContextChipP
       className="flex items-center gap-2 text-xs"
     >
       {!compact && <span className="font-mono text-text-secondary">Term structure:</span>}
-      <RegimeBadge regime={data.regime as Regime} size="sm" />
+      <RegimeBadge regime={data.regime} size="sm" />
       {!compact &&
         data.annualized_slope_pct != null &&
         !Number.isNaN(data.annualized_slope_pct) && (
@@ -33,6 +33,8 @@ export function RegimeContextChip({ asset, compact = false }: RegimeContextChipP
             {percent(data.annualized_slope_pct)}/yr
           </span>
         )}
+      {/* The latest valid curve, which can be older than the prices beside it */}
+      {!compact && <span className="font-mono text-text-secondary">on {data.date}</span>}
     </div>
   )
 }

@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { useUrlState } from '@/lib/useUrlState'
 import { useAssets } from '@/api/hooks'
 import { AssetSelector } from '@/components/inputs/AssetSelector'
+import { AltDataCoverageTable } from '@/features/system/AltDataCoverageTable'
 import { DataQCPanel } from '@/features/system/DataQCPanel'
 import { COTDataPanel } from '@/features/system/COTDataPanel'
 import { EIADataPanel } from '@/features/system/EIADataPanel'
@@ -78,6 +79,7 @@ export default function DataManagerScreen() {
               <span className="font-mono text-sm">COT Positioning</span>
             </div>
             <COTDataPanel asset={selectedAsset} />
+            <AltDataCoverageTable source="cot" />
           </section>
 
           <section>
@@ -85,6 +87,7 @@ export default function DataManagerScreen() {
               <span className="font-mono text-sm">EIA Inventory</span>
             </div>
             <EIADataPanel asset={selectedAsset} />
+            <AltDataCoverageTable source="eia" />
           </section>
         </div>
       )}

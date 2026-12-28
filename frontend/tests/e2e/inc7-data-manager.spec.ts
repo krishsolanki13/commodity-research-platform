@@ -58,14 +58,17 @@ test.describe('Data Manager', () => {
     await assertNoErrorBoundary(page)
   })
 
-  test('Brent COT: graceful empty state — no COT data', async ({ page }) => {
+  test('Brent COT: chart and coverage row', async ({ page }) => {
     await page.goto('/system/data?asset=brent')
     await expect(page.getByRole('heading', { name: /data manager/i })).toBeVisible({
       timeout: 15_000,
     })
     await page.getByText('COT Positioning').scrollIntoViewIfNeeded()
-    await expect(page.getByText(/No COT data available/i)).toBeVisible({ timeout: 10_000 })
-    await expect(page.getByText(/ICE/i).first()).toBeVisible()
+    await expect(page.getByText('COT Net Speculative Positioning')).toBeVisible({ timeout: 15_000 })
+    await expect(
+      page.getByRole('table', { name: 'COT coverage' }).getByText('Brent Crude')
+    ).toBeVisible()
+    await expect(page.getByText(/ICE London/i)).toHaveCount(0)
     await expect(page.locator('text=/500|internal server/i')).not.toBeVisible()
     await assertNoErrorBoundary(page)
   })

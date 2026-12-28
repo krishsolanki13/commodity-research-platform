@@ -9,6 +9,7 @@ import { AssetSelector } from '@/components/inputs/AssetSelector'
 import { ScreePlot } from '@/components/charts/ScreePlot'
 import { PCLoadingsChart } from '@/components/charts/PCLoadingsChart'
 import { PCTimeSeriesChart } from '@/components/charts/PCTimeSeriesChart'
+import { RequestError } from '@/components/layout/RequestError'
 import { Panel } from '@/ui/Panel'
 import { Button } from '@/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/ui/select'
@@ -115,6 +116,11 @@ export function CurvePCA() {
   }
 
   if (pca != null) {
+    // Two components can carry the same name, so the number stays in front of it
+    const names = pca.pc_labels.map((pc, i) => `${pc} ${pca.factor_labels[i]}`)
+    const byName = <T,>(values: Record<string, T>) =>
+      Object.fromEntries(pca.pc_labels.map((pc, i) => [names[i], values[pc]]))
+
     return (
       <div className="flex h-full flex-col overflow-hidden">
         <div className="shrink-0 px-6 pb-4 pt-6">
@@ -130,16 +136,20 @@ export function CurvePCA() {
             ← New Analysis
           </button>
 
+          <p className="font-mono text-xs text-text-secondary">
+            {names.join(', ')}. PCA of {pca.method}, {pca.n_obs} days from {pca.first_date} to{' '}
+            {pca.last_date}
+          </p>
           <ScreePlot
             evr={pca.explained_variance_ratio}
             cumEvr={pca.cumulative_variance_ratio}
-            pcLabels={pca.pc_labels}
+            pcLabels={names}
           />
-          <PCLoadingsChart loadings={pca.loadings} nContracts={nContracts} />
+          <PCLoadingsChart loadings={byName(pca.loadings)} nContracts={nContracts} />
           <PCTimeSeriesChart
-            factorSeries={pca.factor_series}
+            factorSeries={byName(pca.factor_series)}
             indexEpochMs={pca.factor_index_epoch_ms}
-            pcLabels={pca.pc_labels}
+            pcLabels={names}
           />
         </div>
       </div>
@@ -276,7 +286,9 @@ export function CurvePCA() {
                 </div>
               )}
 
-              {submitted && !coverageError && (
+              {!coverageError && <RequestError error={pcaError} />}
+
+              {submitted && !pcaIsError && (
                 <p className="mt-4 text-center text-sm text-text-secondary">
                   Computing PCA — this may take a moment…
                 </p>

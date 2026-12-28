@@ -8,6 +8,7 @@
  * CRITICAL:
  *   - xAxis type: 'time' (observation dates as epoch-ms)
  *   - connectNulls: false on BOTH series
+ *   - a date without a valid curve stays in the data as null, so the line breaks there
  *   - ISO observation_date → epoch-ms before feeding ECharts
  *
  * Does NOT: fetch data, sample monthly dates, call TermStructureAnalyzer.
@@ -63,9 +64,11 @@ function buildRegimeBands(
   for (let i = 1; i <= snapshots.length; i++) {
     const snap = snapshots[i]
     if (!snap || snap.regime !== currentRegime) {
+      // A band reaches the next date only when that date has a curve too
+      const endIdx = snap && snap.valid ? i : i - 1
       bands.push({
         start: new Date(snapshots[startIdx].observation_date).getTime(),
-        end: new Date(snapshots[Math.min(i, snapshots.length - 1)].observation_date).getTime(),
+        end: new Date(snapshots[endIdx].observation_date).getTime(),
         regime: currentRegime,
       })
       if (snap) {
@@ -103,6 +106,18 @@ function buildRegimeBands(
   ]
 }
 
+type SeriesPoint = [number, number | null] | { value: [number, number]; symbol: string }
+
+/** One point per date. A value between two gaps has no line, so it gets a mark of its own. */
+function toSeries(index: number[], values: (number | null)[]): SeriesPoint[] {
+  return values.map((value, i) => {
+    const alone = (values[i - 1] ?? null) === null && (values[i + 1] ?? null) === null
+    return value !== null && alone
+      ? { value: [index[i], value], symbol: 'circle' }
+      : [index[i], value]
+  })
+}
+
 function TermStructureHistoryChartInner({ snapshots, theme, showRegimeBands }: InnerProps) {
   const divRef = useRef<HTMLDivElement>(null)
   const chartRef = useRef<ECharts | null>(null)
@@ -117,9 +132,15 @@ function TermStructureHistoryChartInner({ snapshots, theme, showRegimeBands }: I
 
     const index = snapshots.map((s) => new Date(s.observation_date).getTime())
 
-    const slopeData = snapshots.map((s, i) => [index[i], s.annualized_slope_pct ?? null])
+    const slopeData = toSeries(
+      index,
+      snapshots.map((s) => (s.valid ? s.annualized_slope_pct : null))
+    )
 
-    const rollData = snapshots.map((s, i) => [index[i], s.roll_yield_annualized ?? null])
+    const rollData = toSeries(
+      index,
+      snapshots.map((s) => (s.valid ? s.roll_yield_annualized : null))
+    )
 
     chart.setOption({
       animation: true,
@@ -332,7 +353,7 @@ export function TermStructureHistoryChart({
   showRegimeBands = true,
 }: TermStructureHistoryChartProps) {
   const theme = useChartTheme()
-  const isEmpty = !loading && !error && snapshots.length === 0
+  const isEmpty = !loading && !error && !snapshots.some((s) => s.valid)
 
   return (
     <>
@@ -341,7 +362,16 @@ export function TermStructureHistoryChart({
         title={title}
         loading={loading}
         error={error}
-        empty={isEmpty ? { message: 'No history data available for this asset.' } : undefined}
+        empty={
+          isEmpty
+            ? {
+                message:
+                  snapshots.length === 0
+                    ? 'No history data available for this asset.'
+                    : 'No date in this period has a valid futures curve.',
+              }
+            : undefined
+        }
         syncGroup={syncGroup}
         onRetry={onRetry}
       >

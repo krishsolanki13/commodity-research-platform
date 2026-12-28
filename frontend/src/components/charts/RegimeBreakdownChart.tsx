@@ -74,7 +74,7 @@ function RegimeBreakdownInner({ data, theme }: InnerProps) {
         barGap: '10%',
         data: [
           {
-            value: metrics?.sharpe ?? 0,
+            value: metrics?.sharpe ?? null,
             itemStyle: {
               color: toRgba(color, 0.35),
               borderColor: color,
@@ -82,7 +82,7 @@ function RegimeBreakdownInner({ data, theme }: InnerProps) {
             },
           },
           {
-            value: (metrics?.total_return ?? 0) * 100,
+            value: metrics?.total_return != null ? metrics.total_return * 100 : null,
             itemStyle: {
               color: toRgba(color, 0.18),
               borderColor: color,
@@ -149,7 +149,7 @@ function RegimeBreakdownInner({ data, theme }: InnerProps) {
           params: Array<{
             marker: string
             seriesName: string
-            value: number
+            value?: number | null
             name: string
           }>
         ) => {
@@ -157,7 +157,11 @@ function RegimeBreakdownInner({ data, theme }: InnerProps) {
           const rows = params
             .map((p) => {
               const formatted =
-                metricName === 'Total Return %' ? pct(p.value / 100, 1) : dec(p.value, 2)
+                p.value == null
+                  ? 'too few days'
+                  : metricName === 'Total Return %'
+                    ? pct(p.value / 100, 1)
+                    : dec(p.value, 2)
               return `${p.marker}${p.seriesName}&nbsp;&nbsp;<b>${formatted}</b>`
             })
             .join('<br>')
@@ -181,8 +185,21 @@ function RegimeBreakdownInner({ data, theme }: InnerProps) {
 
 export function RegimeBreakdownChart({ data, loading }: RegimeBreakdownChartProps) {
   const theme = useChartTheme()
+  const hasBars = REGIME_ORDER.some((r) => {
+    const metrics = data.regime_metrics[r]
+    return metrics?.sharpe != null || metrics?.total_return != null
+  })
   return (
-    <ChartFrame title="Performance by Term Structure Regime" height={280} loading={loading}>
+    <ChartFrame
+      title="Performance by Term Structure Regime"
+      height={280}
+      loading={loading}
+      empty={
+        !loading && !hasBars
+          ? { message: 'No regime has enough days with a valid futures curve.' }
+          : undefined
+      }
+    >
       <RegimeBreakdownInner data={data} theme={theme} />
     </ChartFrame>
   )

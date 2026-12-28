@@ -3,6 +3,7 @@ import {
   curveAvailableFixture,
   goldCurveSnapshotFixture,
   goldCurveHistoryFixture,
+  goldValidDatesFixture,
 } from '../fixtures/curve'
 
 // NOTE: Endpoint paths below are assumed from the spec.
@@ -21,6 +22,9 @@ export const curveHandlers = [
   ),
   http.get('http://localhost:8000/api/curves/:asset/snapshot', ({ params }) =>
     HttpResponse.json({ ...goldCurveSnapshotFixture, asset: params.asset as string })
+  ),
+  http.get('http://localhost:8000/api/curves/:asset/valid-dates', ({ params }) =>
+    HttpResponse.json({ ...goldValidDatesFixture, asset: params.asset as string })
   ),
   http.get('http://localhost:8000/api/curves/gold/history', () =>
     HttpResponse.json(goldCurveHistoryFixture)

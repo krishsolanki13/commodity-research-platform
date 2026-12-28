@@ -77,10 +77,10 @@ function CurveComparisonChartInner({ snapshots, theme }: CurveComparisonChartInn
       backgroundColor: 'transparent',
       grid: { left: 60, right: 16, top: 24, bottom: 60 },
       xAxis: {
+        // No minimum: the front contract has negative days once its delivery month has begun
         type: 'value',
         name: 'Days to delivery',
         nameLocation: 'end',
-        min: 0,
         nameTextStyle: {
           color: theme.secondaryText,
           fontFamily: theme.monoFont,

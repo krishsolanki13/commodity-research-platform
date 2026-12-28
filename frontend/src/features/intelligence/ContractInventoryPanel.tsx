@@ -27,8 +27,8 @@ export function ContractInventoryPanel({ snapshot, loading }: ContractInventoryP
         >
           <AlertTriangle size={14} strokeWidth={1.75} className="shrink-0" />
           <span>
-            Limited contract coverage ({snapshot.n_contracts} loaded). Slope and roll-yield
-            analytics require at least 4 contracts.
+            Limited contract coverage ({snapshot.n_contracts} loaded). Slope and roll yield rest on
+            these contracts only.
           </span>
         </div>
       )}

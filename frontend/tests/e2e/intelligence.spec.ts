@@ -64,7 +64,7 @@ test.describe('Intelligence — Futures Curve (S9)', () => {
     expect(page.url()).toContain(`asset=${assets[0]}`)
   })
 
-  test('date control renders and URL reflects observation date selection', async ({ page }) => {
+  test('date control offers valid dates only and URL reflects the selection', async ({ page }) => {
     // Gate: skip if backend not running or gold not available
     const availCheck = await page.request
       .get('http://localhost:8000/api/curves/available')
@@ -93,28 +93,26 @@ test.describe('Intelligence — Futures Curve (S9)', () => {
     })
 
     if (paramCheck?.ok()) {
-      // FULL mode — DateScrubber present
+      // FULL mode — date control present
       const latestBtn = page.getByRole('button', { name: /use latest available date/i })
       await expect(latestBtn).toBeVisible({ timeout: 15_000 })
       await expect(latestBtn).toHaveAttribute('aria-pressed', 'true')
 
-      const dateInput = page.getByLabel('Observation date')
-      const inputVisible = await dateInput.isVisible({ timeout: 3_000 }).catch(() => false)
+      const validRes = await page.request.get('http://localhost:8000/api/curves/gold/valid-dates')
+      const valid = ((await validRes.json()) as { dates: string[] }).dates
 
-      if (inputVisible) {
-        // Date input is disabled while Latest is active (value === null).
-        // Seed a date via URL to exit Latest mode, then exercise fill + clear.
-        await page.goto(
-          '/intelligence?asset=gold&n_contracts=6&lookback=1Y&observation_date=2025-06-01'
-        )
-        await expect(page.getByRole('heading', { name: /futures curve/i })).toBeVisible({
-          timeout: 15_000,
+      if (valid.length > 1) {
+        const month = valid[0].slice(0, 7)
+        const offered = valid.filter((date) => date.startsWith(month))
+        await page.getByLabel('Observation month').selectOption(month)
+        const dateSelect = page.getByLabel('Observation date')
+        await expect(dateSelect.locator('option')).toHaveText(offered)
+
+        await dateSelect.selectOption(offered[0])
+        await expect(page).toHaveURL(new RegExp(`observation_date=${offered[0]}`), {
+          timeout: 5_000,
         })
-        await expect(page).toHaveURL(/observation_date=2025-06-01/, { timeout: 5_000 })
         await expect(latestBtn).toHaveAttribute('aria-pressed', 'false')
-
-        await dateInput.fill('2025-05-15')
-        await expect(page).toHaveURL(/observation_date=2025-05-15/, { timeout: 5_000 })
 
         // Click Latest — observation_date param should be removed from URL
         await latestBtn.click()

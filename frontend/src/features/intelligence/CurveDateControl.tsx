@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { DateScrubber } from '@/components/inputs/DateScrubber'
-import { useCurveHistory } from '@/api/hooks/useCurveHistory'
+import { useCurveValidDates } from '@/api/hooks/useCurveValidDates'
+import { validCurveText } from '@/lib/evidence'
 import { useUrlState } from '@/lib/useUrlState'
 
 // Minimal schema — reads only the fields this component needs from the URL.
@@ -15,36 +16,37 @@ const defaults = {
   observation_date: undefined as string | undefined,
 }
 
+/** Choice of the observation date, limited to the days with a valid futures curve. */
 export function CurveDateControl() {
-  const today = new Date().toISOString().slice(0, 10)
-
   // All hooks called unconditionally — early return is below
   const [{ asset, observation_date }, setUrlState] = useUrlState(schema, defaults)
-
-  const { data: history, isLoading: historyLoading } = useCurveHistory(
-    asset ?? '',
-    '2023-01-01',
-    today,
-    2
-  )
+  const { data: valid } = useCurveValidDates(asset ?? null)
 
   if (!asset) return null
 
-  const minDate = history?.snapshots[0]?.observation_date
-  const maxDate = today
+  const dates = valid?.dates ?? []
+  const unknownDate = !!observation_date && !!valid && !dates.includes(observation_date)
 
   return (
-    <div className="flex items-center gap-3">
-      <span className="font-mono text-xs text-text-secondary">Observation date:</span>
-      <DateScrubber
-        value={observation_date ?? null}
-        onChange={(date) => setUrlState({ observation_date: date ?? null })}
-        minDate={minDate}
-        maxDate={maxDate}
-        disabled={historyLoading}
-      />
-      {observation_date && (
-        <span className="font-mono text-xs text-text-disabled">{observation_date}</span>
+    <div className="flex flex-col gap-1">
+      <div className="flex items-center gap-3">
+        <span className="font-mono text-xs text-text-secondary">Observation date:</span>
+        <DateScrubber
+          value={observation_date ?? null}
+          onChange={(date) => setUrlState({ observation_date: date })}
+          dates={dates}
+          disabled={!valid}
+        />
+      </div>
+      {valid && (
+        <span className="font-mono text-xs text-text-secondary">
+          {validCurveText({ n_valid_dates: valid.n_valid, n_dates: valid.n_dates })}
+        </span>
+      )}
+      {unknownDate && (
+        <span className="font-mono text-xs text-warn">
+          {observation_date} has no valid curve. Choose another date.
+        </span>
       )}
     </div>
   )
