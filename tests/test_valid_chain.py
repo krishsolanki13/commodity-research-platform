@@ -340,5 +340,12 @@ def test_the_curve_pca_uses_only_dates_with_every_point(config: Config) -> None:
     full = [c.observation_date for c in curves if c.n_points == 3]
     assert date(2026, 6, 10) not in full
     assert curves[dates.index(date(2026, 6, 10))].has_valid_chain
-    _, used = CurvePCAEngine(config)._extract_price_matrix(curves, dates, 3)
-    assert used == full
+    engine = CurvePCAEngine(config)
+    pairs = list(zip(dates[:-1], dates[1:], strict=True))
+    changes, used = engine._log_changes("wti", pairs, 3, engine._closes("wti"))
+    # A change needs the bars of two days, so 15 June, the first day after the
+    # gap, is left out as well. No day inside the gap uses an older price.
+    gap = pd.bdate_range("2026-06-01", "2026-06-15")
+    assert used == [day for day in dates[1:] if pd.Timestamp(day) not in gap]
+    assert changes.shape == (len(used), 3)
+    assert set(used) < set(full)

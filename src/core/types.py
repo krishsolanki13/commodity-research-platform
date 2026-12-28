@@ -1167,6 +1167,12 @@ class RegimeAttributionReport:
 
 @dataclass
 class PortfolioRegimeAttributionReport:
+    """Regime-conditional attribution of a portfolio run.
+
+    dominant_regime: coverage key with the largest mean share of days over the
+                    assets, 'insufficient' (no valid chain) included.
+    """
+
     portfolio_run_id: str
     n_assets_computed: int
     assets_computed: list[str] = field(default_factory=list)
@@ -1188,7 +1194,8 @@ class SweepRunSummary:
     that was run as part of a sweep. status='failed' entries have NaN
     metrics and a non-None error string.
 
-    run_id follows the standard format: YYYYMMDD_HHMMSS_{strategy}_{asset}.
+    run_id follows the standard format:
+    YYYYMMDD_HHMMSS-a1b2c3_{strategy}_{asset}.
     sweep_id tags this run to its parent sweep for MLflow grouping.
     """
 
@@ -1233,15 +1240,11 @@ class SweepResult:
 class CurvePCAResult:
     """Result of Principal Component Analysis on a commodity forward curve.
 
-    Decomposes the time-series of forward curve shapes into orthogonal factors:
-      PC1 (Level)     — parallel shift of entire curve (~60-80% variance)
-      PC2 (Slope)     — steepening/flattening (~10-25% variance)
-      PC3 (Curvature) — bowing of the middle relative to ends (~5-15% variance)
+    The input is the daily log change of each curve rank within one contract
+    (see src/commodity/pca.py), so the factors describe daily moves of the curve.
 
     loadings: dict mapping PC label to loading vector across maturities.
-      e.g. {'PC1': [0.0, 0.58, 0.58, 0.58], 'PC2': [0.0, 0.70, -0.50, -0.50]}
-      Length of each list = n_contracts.
-      Note: index 0 (front-month) has zero loading after front-price normalization.
+      Length of each list = n_contracts, nearest contract first.
 
     factor_series: dict mapping PC label to list of daily factor values.
       Each list has length n_observation_dates.
@@ -1249,6 +1252,11 @@ class CurvePCAResult:
 
     explained_variance_ratio: fraction of variance explained by each PC.
       Sums to <= 1.0 (may be < 1.0 when n_components < n_contracts).
+
+    factor_labels: name of each PC, in the order of pc_labels, read from the signs
+      of its loadings: "level", "slope", "curvature" or "factor k".
+
+    n_obs, first_date, last_date: number of days used, the first and the last.
     """
 
     asset: str
@@ -1262,3 +1270,8 @@ class CurvePCAResult:
     factor_series: dict[str, list[float | None]]
     factor_index_epoch_ms: list[int]
     pc_labels: list[str] = field(default_factory=list)
+    factor_labels: list[str] = field(default_factory=list)
+    method: str = ""
+    n_obs: int = 0
+    first_date: datetime.date | None = None
+    last_date: datetime.date | None = None

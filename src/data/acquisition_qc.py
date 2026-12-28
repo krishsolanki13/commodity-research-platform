@@ -22,6 +22,8 @@ from pathlib import Path
 
 import pandas as pd
 
+from src.core.returns import price_return
+
 logger = logging.getLogger(__name__)
 
 # Thresholds for data quality flags
@@ -111,8 +113,8 @@ def compute_qc(ohlcv: pd.DataFrame, asset: str) -> QCReport:
     # ── Large price gap flags ─────────────────────────────────────────────
     large_gaps = 0
     if "close" in ohlcv.columns:
-        pct_change = ohlcv["close"].pct_change().abs()
-        large_gaps = int((pct_change > _LARGE_PRICE_GAP_THRESHOLD).sum())
+        daily_move = price_return(ohlcv["close"].ffill()).abs()
+        large_gaps = int((daily_move > _LARGE_PRICE_GAP_THRESHOLD).sum())
         if large_gaps > 0:
             anomalies.append(
                 f"{large_gaps} large price gaps (>{_LARGE_PRICE_GAP_THRESHOLD:.0%} day-over-day)"

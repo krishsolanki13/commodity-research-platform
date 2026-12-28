@@ -410,7 +410,7 @@ def test_multi_asset_runner_portfolio_equity_is_sum(
 def test_multi_asset_runner_run_id_format(
     config: Config, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Portfolio run_id follows YYYYMMDD_HHMMSS_portfolio_{strategy} format."""
+    """Portfolio run_id follows YYYYMMDD_HHMMSS-a1b2c3_portfolio_{strategy}."""
     import re
 
     ohlcv_map = {"gold": _make_ohlcv(252, seed=1)}
@@ -423,8 +423,8 @@ def test_multi_asset_runner_run_id_format(
         parameters={"fast_period": 50, "slow_period": 200},
     )
 
-    pattern = r"^\d{8}_\d{6}_portfolio_ema_crossover$"
+    pattern = r"^\d{8}_\d{6}-[0-9a-f]{6}_portfolio_ema_crossover$"
     assert re.match(pattern, result.run_id), (
         f"run_id '{result.run_id}' does not match expected format "
-        f"YYYYMMDD_HHMMSS_portfolio_ema_crossover"
+        f"YYYYMMDD_HHMMSS-a1b2c3_portfolio_ema_crossover"
     )

@@ -562,13 +562,16 @@ def test_known_price_gap_does_not_crash(config: Config) -> None:
 
 
 def test_run_id_format_matches_spec() -> None:
-    """generate_run_id() produces YYYYMMDD_HHMMSS_{strategy}_{asset} format."""
+    """generate_run_id() produces YYYYMMDD_HHMMSS-a1b2c3_{strategy}_{asset}."""
+    import re
+
     from src.backtesting.run_manager import generate_run_id
 
     run_id = generate_run_id("ema_crossover", "gold")
     parts = run_id.split("_")
     assert len(parts) >= 4
     assert len(parts[0]) == 8  # YYYYMMDD
-    assert len(parts[1]) == 6  # HHMMSS
+    assert re.fullmatch(r"\d{6}-[0-9a-f]{6}", parts[1])  # HHMMSS and six hex digits
+    assert parts[2:] == ["ema", "crossover", "gold"]
     assert "ema" in run_id
     assert "gold" in run_id

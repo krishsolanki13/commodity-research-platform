@@ -144,8 +144,10 @@ def test_backtest_lifecycle_mocked(client: TestClient) -> None:
     )
 
 
-def test_backtest_launch_request_accepts_signal_evaluation() -> None:
-    """BacktestLaunchRequest with signal_evaluation field round-trips correctly."""
+def test_backtest_launch_request_refuses_typed_numbers() -> None:
+    """A non-null signal_evaluation is an error, never a stored value."""
+    from pydantic import ValidationError  # noqa: PLC0415
+
     from api.models import (  # noqa: PLC0415
         BacktestLaunchRequest,
         DecayEntry,
@@ -156,53 +158,45 @@ def test_backtest_launch_request_accepts_signal_evaluation() -> None:
         ic=0.143,
         icir=3.815,
         turnover=0.04,
-        decay=[
-            DecayEntry(horizon=1, ic=0.143),
-            DecayEntry(horizon=5, ic=0.089),
-            DecayEntry(horizon=20, ic=0.031),
-        ],
+        decay=[DecayEntry(horizon=1, ic=0.143)],
         evaluation_window=63,
         computed_at="2024-01-01T12:00:00.000Z",
         ic_band="strong",
     )
-    req = BacktestLaunchRequest(
-        asset="gold",
-        strategy="ema_crossover",
-        params={"fast_period": 50, "slow_period": 200},
-        signal_evaluation=se,
-    )
-    assert req.signal_evaluation is not None
-    assert req.signal_evaluation.ic == pytest.approx(0.143)
-    assert req.signal_evaluation.ic_band == "strong"
-    assert req.signal_evaluation.decay[0].horizon == 1
+    for typed in (se, se.model_dump(), {"ic": 0.99}):
+        with pytest.raises(ValidationError, match="evaluation_window"):
+            BacktestLaunchRequest(
+                asset="gold",
+                strategy="ema_crossover",
+                params={"fast_period": 50, "slow_period": 200},
+                signal_evaluation=typed,
+            )
 
 
-def test_backtest_launch_request_accepts_null_signal_evaluation() -> None:
-    """BacktestLaunchRequest with signal_evaluation=None (IC Gate override)."""
+def test_backtest_launch_request_ignores_null_signal_evaluation() -> None:
+    """An explicit null of an older client is accepted and carries nothing."""
     from api.models import BacktestLaunchRequest  # noqa: PLC0415
 
-    req = BacktestLaunchRequest(
-        asset="gold",
-        strategy="ema_crossover",
-        params={"fast_period": 50, "slow_period": 200},
-        signal_evaluation=None,
-    )
-    assert req.signal_evaluation is None
-
-    # Absent field (old client behaviour) also defaults to None
-    req2 = BacktestLaunchRequest(
-        asset="gold",
-        strategy="ema_crossover",
-        params={"fast_period": 50, "slow_period": 200},
-    )
-    assert req2.signal_evaluation is None
+    body = {
+        "asset": "gold",
+        "strategy": "ema_crossover",
+        "params": {"fast_period": 50, "slow_period": 200},
+    }
+    for extra in ({"signal_evaluation": None}, {}):
+        req = BacktestLaunchRequest(**body, **extra)
+        assert "signal_evaluation" not in req.model_dump()
+        assert req.evaluation_window is None  # IC Gate override
 
 
 def test_api_eval_to_core_maps_decay_and_window() -> None:
     """SignalEvaluationData → SignalEvaluation maps decay list and window."""
     import datetime  # noqa: PLC0415
 
-    from api.models import DecayEntry, SignalEvaluationData  # noqa: PLC0415
+    from api.models import (  # noqa: PLC0415
+        DecayEntry,
+        EvaluationWindowUsed,
+        SignalEvaluationData,
+    )
     from api.routers.backtests import _api_eval_to_core  # noqa: PLC0415
 
     se = SignalEvaluationData(
@@ -217,18 +211,24 @@ def test_api_eval_to_core_maps_decay_and_window() -> None:
         evaluation_window=63,
         computed_at="2024-01-01T12:00:00.000Z",
         ic_band="strong",
+        window=EvaluationWindowUsed(
+            from_date="2019-12-28",
+            to_date=None,
+            first_bar="2020-01-01",
+            last_bar="2024-01-01",
+        ),
     )
-    core = _api_eval_to_core(
-        se,
-        signal_name="ema_crossover_50_200",
-        asset="gold",
-        evaluation_start=datetime.date(2020, 1, 1),
-        evaluation_end=datetime.date(2024, 1, 1),
-    )
+    core = _api_eval_to_core(se, signal_name="ema_crossover_50_200", asset="gold")
+    assert core.evaluation_start == datetime.date(2020, 1, 1)
+    assert core.evaluation_end == datetime.date(2024, 1, 1)
     assert core.ic == pytest.approx(0.143)
     assert core.ic_rolling_window == 63
     assert core.ic_decay == {1: 0.143, 20: 0.031}
     assert 5 not in core.ic_decay  # None ic dropped
+    with pytest.raises(ValueError, match="window"):
+        _api_eval_to_core(
+            se.model_copy(update={"window": None}), signal_name="x", asset="gold"
+        )
 
 
 def test_poll_status_persisting(client: TestClient) -> None:

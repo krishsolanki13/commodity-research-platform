@@ -321,7 +321,7 @@ def test_portfolio_assets_returns_asset_run_ids(
     assert data["asset_run_ids"].get("silver") == silver_run_id
 
     # Run IDs must match expected format
-    run_id_pattern = re.compile(r"^\d{8}_\d{6}_\w+_\w+$")
+    run_id_pattern = re.compile(r"^\d{8}_\d{6}(-[0-9a-f]{6})?_\w+_\w+$")
     for asset, rid in data["asset_run_ids"].items():
         if rid is not None:
             assert run_id_pattern.match(rid), (

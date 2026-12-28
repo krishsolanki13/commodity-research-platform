@@ -101,7 +101,10 @@ def _build_historical_snapshots(
     n_contracts: int,
     sample_every: int = 5,
 ) -> list:
-    """Term structure snapshots of the sampled dates with a valid chain."""
+    """Term structure snapshots of the sampled dates with a valid chain.
+
+    The basis of each date uses the continuous close on or before that date.
+    """
     end_date = date.today()
     all_dates = pd.bdate_range(
         end=pd.Timestamp(end_date),
@@ -109,7 +112,6 @@ def _build_historical_snapshots(
         freq="B",
     )
     sampled_dates = [d.date() for d in all_dates[::sample_every]]
-    continuous_close = _load_continuous_close(asset)
 
     curves = [
         curve
@@ -118,11 +120,10 @@ def _build_historical_snapshots(
         )
         if curve.has_valid_chain
     ]
-    analyzer = TermStructureAnalyzer()
-    cc = continuous_close if continuous_close is not None else float("nan")
-    return analyzer.analyze_series(
+    closes = [_load_continuous_close(asset, c.observation_date) for c in curves]
+    return TermStructureAnalyzer().analyze_series(
         curves,
-        continuous_closes=[cc] * len(curves),
+        continuous_closes=[float("nan") if c is None else c for c in closes],
     )
 
 

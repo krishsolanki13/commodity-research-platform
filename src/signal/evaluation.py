@@ -253,7 +253,8 @@ class SignalEvaluator:
 
         The aligned observations are cut into consecutive blocks of
         ic_rolling_window bars from the first one, and an incomplete last block
-        is dropped. ICIR = mean(block IC) / std(block IC) with the sample
+        is dropped, so up to the last ic_rolling_window - 1 observations (62 at
+        the default of 63) do not enter the figure. ICIR = mean(block IC) / std(block IC) with the sample
         standard deviation. A block with no variance in either series gives no
         IC and is skipped. Fewer than two block ICs, or a standard deviation of
         zero, give 0.0.

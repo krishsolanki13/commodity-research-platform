@@ -1,7 +1,7 @@
 """Intelligence routes — commodity analytics beyond basic backtesting.
 
 Extends the existing /api/intelligence/curves surface with:
-  GET /api/intelligence/pca  — forward curve PCA (Level/Slope/Curvature)
+  GET /api/intelligence/pca  PCA on the daily changes of the forward curve
 """
 
 from __future__ import annotations
@@ -28,13 +28,14 @@ async def get_curve_pca(
 ) -> CurvePCAResponse:
     """Forward curve PCA for a commodity asset.
 
-    Computes principal components of the forward curve shape over time.
-    Results are computed on-demand — not cached.
+    Computes principal components of the daily log changes of the curve, each
+    change within one contract. Results are computed on demand, not cached.
 
-    The three standard PCs for commodity curves:
-      PC1 (Level):     parallel shift of the entire curve
-      PC2 (Slope):     steepening or flattening
-      PC3 (Curvature): bowing of the middle relative to ends
+    factor_labels names each component from its loadings:
+      level:     every contract moves the same way
+      slope:     the near and far ends move against each other
+      curvature: the middle moves against both ends
+      factor k:  none of these
 
     Query parameters:
       asset:        Asset identifier (e.g. 'gold'). Must have contract data.
@@ -152,4 +153,9 @@ async def get_curve_pca(
         factor_series=result.factor_series,
         factor_index_epoch_ms=result.factor_index_epoch_ms,
         pc_labels=result.pc_labels,
+        factor_labels=result.factor_labels,
+        method=result.method,
+        n_obs=result.n_obs,
+        first_date=str(result.first_date),
+        last_date=str(result.last_date),
     )

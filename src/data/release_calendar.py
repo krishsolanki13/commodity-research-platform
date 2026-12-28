@@ -18,7 +18,9 @@ falls on a Wednesday, Thursday or Friday of that week, the release moves to the
 next business day after the Friday. A row in config/release_overrides.yaml
 replaces the rule for the report dates that it lists (the lapses in
 appropriations of 2013, 2018 to 2019 and 2025). Each row carries the page it
-was taken from and a verified flag.
+was taken from and a verified flag. A date that comes from a rule, COT or EIA,
+is a computed date that nobody read on a publication page, so its verified flag
+is always False.
 
 From 16 Dec 2026 the CFTC publishes twice a week (data of Monday on Wednesday,
 data of Wednesday on Friday). That regime is not modelled: a report date from
@@ -39,9 +41,13 @@ row in the eia section of config/release_overrides.yaml replaces the rule for
 the periods that it lists (a closure on a day that is not a federal holiday, a
 lapse in appropriations, an outage); a row may carry its own effective date for
 a release after the settlement. The effective date of an EIA observation is its
-release date. Releases before 2025 follow the rule unless a row says otherwise:
-the rule was not checked against the schedule of those years, so a week with an
-unlisted closure can differ by a day or two.
+release date, with one exception: when a holiday moved the rule release, the
+effective date is the next business day after the rule date. Some of those weeks
+were published a day later than the rule says, and a signal that acts one bar
+late is point-in-time safe while one that acts one bar early is not. Releases
+before 2025 follow the rule unless a row says otherwise: the rule was not
+checked against the schedule of those years, so a week with an unlisted closure
+can differ by a day or two.
 """
 
 from __future__ import annotations
@@ -303,7 +309,7 @@ def cot_release(
     return ReleaseInfo(
         report_date=report_date,
         release_date=cot_rule_release_date(report_date),
-        verified=True,
+        verified=False,
         basis=BASIS_RULE,
         source_url="",
     )
@@ -392,7 +398,8 @@ def eia_effective_date(release_date: dt.date) -> dt.date:
 
     The release (10:30 Eastern, or 12:00 on a holiday-shifted Thursday) is before
     the futures settlement of the same day, so the observation may be used on bars
-    dated on the release date itself.
+    dated on the release date itself. ``eia_release`` adds one business day when a
+    holiday moved the rule release.
     """
     return release_date
 
@@ -400,7 +407,12 @@ def eia_effective_date(release_date: dt.date) -> dt.date:
 def eia_release(
     period: dt.date, overrides: OverrideTable | None = None
 ) -> EiaReleaseInfo:
-    """Release and effective date of one EIA period: the override row, else the rule."""
+    """Release and effective date of one EIA period: the override row, else the rule.
+
+    By the rule, a release on its normal Wednesday is effective on that day. A
+    release that a holiday moved is effective one business day after the rule
+    date, because the rule date of such a week can be a day too early.
+    """
     table = load_overrides() if overrides is None else overrides
     row = table.eia_by_period.get(period)
     if row is not None:
@@ -414,11 +426,14 @@ def eia_release(
             source_url=row.source_url,
         )
     release = eia_rule_release_date(period)
+    moved = release != period + dt.timedelta(days=EIA_RELEASE_LAG_DAYS)
     return EiaReleaseInfo(
         period=period,
         release_date=release,
-        effective_date=eia_effective_date(release),
-        verified=True,
+        effective_date=(
+            next_business_day(release) if moved else eia_effective_date(release)
+        ),
+        verified=False,
         basis=BASIS_RULE,
         source_url="",
     )

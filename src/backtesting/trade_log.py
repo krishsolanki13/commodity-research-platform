@@ -84,6 +84,9 @@ class TradeLog:
         Returns:
             List of TradeRecord, one per detected trade. Empty list if
             position_signal is all-zero (no trades).
+
+        Raises:
+            ValueError: If a trade would enter at a price of exactly 0.
         """
         executed_position = position_signal.shift(1, fill_value=0).astype("int8")
         change_points = executed_position != executed_position.shift(1, fill_value=0)
@@ -105,6 +108,11 @@ class TradeLog:
 
             entry_date = start_idx
             entry_price = float(ohlcv.loc[start_idx, "open"])
+            if entry_price == 0.0:
+                raise ValueError(
+                    f"TradeLog: the entry price of {self._asset} on "
+                    f"{entry_date.date()} is 0; a notional has no size at that price"
+                )
 
             if end_pos + 1 < n:
                 exit_loc = ohlcv.index[end_pos + 1]

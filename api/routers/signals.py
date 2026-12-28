@@ -12,6 +12,7 @@ from api.curve_coverage import raise_if_insufficient_curve_coverage
 from api.exceptions import ApiError
 from api.models import (
     DecayEntry,
+    EvaluationWindowUsed,
     ParamSpec,
     RollingICResponse,
     SignalEvaluateRequest,
@@ -23,6 +24,7 @@ from api.models import (
     StrategyMeta,
     series_to_columnar,
 )
+from src.core.ids import time_stamped_id
 
 router = APIRouter(prefix="/api", tags=["signals"])
 logger = logging.getLogger(__name__)
@@ -271,6 +273,7 @@ def _load_strategy_catalog() -> list[StrategyMeta]:
                         "ADF on the 1:1 spread (known cointegrating vector): "
                         "expanding or none"
                     ),
+                    choices=["expanding", "none"],
                 ),
                 ParamSpec(
                     name="gate_alpha",
@@ -359,88 +362,12 @@ def _parse_date(s: str | None) -> datetime.date | None:
     return datetime.date.fromisoformat(s)
 
 
-def _build_signal_pipeline(
-    strategy: str, params: dict[str, Any], asset: str
-) -> tuple[list[Any], Any]:
-    """Return (indicators, signal_generator) for a given strategy + params."""
-    from src.research.momentum import Momentum  # noqa: PLC0415
-    from src.research.moving_averages import EMA  # noqa: PLC0415
-    from src.research.oscillators import RSI  # noqa: PLC0415
-    from src.signal.breakout import DonchianBreakoutSignal  # noqa: PLC0415
-    from src.signal.reversion import RSIReversionSignal  # noqa: PLC0415
-    from src.signal.trend import EMACrossoverSignal, MomentumSignal  # noqa: PLC0415
+def _validate_params(strategy: str, params: dict[str, Any]) -> None:
+    """Apply the parameter checks of a launch (422 on a bad name or value)."""
+    # Imported here: the validation module reads STRATEGY_CATALOG from this one.
+    from api.parameter_validation import validate_strategy_params  # noqa: PLC0415
 
-    if strategy == "ema_crossover":
-        fast = params.get("fast_period", 50)
-        slow = params.get("slow_period", 200)
-        return [EMA(period=fast), EMA(period=slow)], EMACrossoverSignal(
-            fast_period=fast, slow_period=slow
-        )
-
-    if strategy == "momentum":
-        lookback = params.get("lookback_period", 20)
-        z_window = params.get("z_score_window", 63)
-        return [Momentum(lookback=lookback)], MomentumSignal(
-            lookback=lookback, z_score_window=z_window
-        )
-
-    if strategy == "rsi_reversion":
-        period = params.get("period", 14)
-        return [RSI(period=period)], RSIReversionSignal(period=period)
-
-    if strategy == "donchian_breakout":
-        ch_period = params.get("channel_period", 20)
-        return [], DonchianBreakoutSignal(channel_period=ch_period)
-
-    if strategy == "carry":
-        from src.core.config import Config  # noqa: PLC0415
-        from src.signal.carry import CarrySignal  # noqa: PLC0415
-
-        return [], CarrySignal(
-            config=Config.load(),
-            threshold=params.get("threshold", 0.0),
-            n_contracts=int(params.get("n_contracts", 4)),
-        )
-
-    if strategy == "wti_brent_spread":
-        from src.core.config import Config  # noqa: PLC0415
-        from src.signal.spread import WTIBrentSpreadSignal  # noqa: PLC0415
-
-        if asset != "wti":
-            raise ValueError(f"wti_brent_spread requires asset='wti', got '{asset}'")
-        return [], WTIBrentSpreadSignal(
-            config=Config.load(),
-            lookback=int(params.get("lookback", 63)),
-            threshold=float(params.get("threshold", 1.0)),
-            gate=str(params.get("gate", "expanding")),
-            gate_alpha=float(params.get("gate_alpha", 0.05)),
-            gate_min_obs=int(params.get("gate_min_obs", 252)),
-        )
-
-    if strategy == "cot_positioning":
-        from src.core.config import Config  # noqa: PLC0415
-        from src.signal.cot import COTPositioningSignal  # noqa: PLC0415
-
-        return [], COTPositioningSignal(
-            config=Config.load(),
-            upper_pct=float(params.get("upper_pct", 80.0)),
-            lower_pct=float(params.get("lower_pct", 20.0)),
-        )
-
-    if strategy == "eia_inventory":
-        from src.core.config import Config  # noqa: PLC0415
-        from src.signal.eia import EIAInventorySignal  # noqa: PLC0415
-
-        return [], EIAInventorySignal(
-            config=Config.load(),
-            threshold=float(params.get("threshold", 1.0)),
-        )
-
-    raise ApiError(
-        code="UNKNOWN_STRATEGY",
-        message=f"Strategy '{strategy}' is not registered.",
-        status=400,
-    )
+    validate_strategy_params(strategy, params)
 
 
 def _run_signal_pipeline(
@@ -451,11 +378,14 @@ def _run_signal_pipeline(
     to_date: str | None,
 ):
     """Full pipeline: DataLoader → FeaturePipeline → SignalGenerator."""
+    from src.backtesting.pipeline_builder import (  # noqa: PLC0415
+        build_pipeline_components,
+    )
     from src.core.config import Config  # noqa: PLC0415
     from src.data.loader import DataLoader  # noqa: PLC0415
     from src.research.feature_frame import FeatureFrame  # noqa: PLC0415
     from src.research.pipeline import FeaturePipeline  # noqa: PLC0415
-    from src.signal.entry_rules import resolve_entry_rule  # noqa: PLC0415
+    from src.signal.parameters import entry_rule_for  # noqa: PLC0415
     from src.signal.position import PositionSignalConstructor  # noqa: PLC0415
 
     cfg = Config.load()
@@ -465,7 +395,7 @@ def _run_signal_pipeline(
         end=_parse_date(to_date),
     )
 
-    indicators, signal_gen = _build_signal_pipeline(strategy, params, asset)
+    indicators, signal_gen = build_pipeline_components(strategy, params, cfg)
 
     if indicators:
         feature_frame = FeaturePipeline(indicators).compute(ohlcv, asset=asset)
@@ -475,7 +405,7 @@ def _run_signal_pipeline(
     raw_signal = signal_gen.generate(feature_frame)
 
     try:
-        rule = resolve_entry_rule(strategy, params)
+        rule = entry_rule_for(strategy, params, cfg.strategies)
         pos_signal = PositionSignalConstructor().build(
             raw_signal,
             entry=rule.entry_long,
@@ -503,6 +433,7 @@ def generate_signal(request: SignalGenerateRequest) -> SignalGenerateResponse:
             message=f"Strategy '{request.strategy}' is not registered.",
             status=400,
         )
+    _validate_params(request.strategy, request.params)
 
     def _run_gen():
         return _run_signal_pipeline(
@@ -543,8 +474,8 @@ def generate_signal(request: SignalGenerateRequest) -> SignalGenerateResponse:
 def _evaluate_signal_sync(request: SignalEvaluateRequest) -> SignalEvaluateResponse:
     """Run signal evaluation with the requested window unmodified.
 
-    Shared by the synchronous /evaluate endpoint and the async job runner.
-    Does not apply a window clamp or a wall-clock timeout.
+    Shared by the synchronous /evaluate endpoint, the async job runner and the
+    backtest launch. Does not apply a window clamp or a wall-clock timeout.
     """
     if request.strategy not in _STRATEGY_MAP:
         raise ApiError(
@@ -588,6 +519,12 @@ def _evaluate_signal_sync(request: SignalEvaluateRequest) -> SignalEvaluateRespo
         )[:-3]
         + "Z",
         ic_band=classify_ic_band(evaluation.ic),
+        window=EvaluationWindowUsed(
+            from_date=request.from_date,
+            to_date=request.to_date,
+            first_bar=ohlcv.index[0].date().isoformat(),
+            last_bar=ohlcv.index[-1].date().isoformat(),
+        ),
     )
 
     return SignalEvaluateResponse(
@@ -622,6 +559,7 @@ def evaluate_signal(request: SignalEvaluateRequest) -> SignalEvaluateResponse:
     POST /api/signals/evaluate-async — they are rejected here so a
     multi-year Carry window cannot hang the synchronous request.
     """
+    _validate_params(request.strategy, request.params)
     if request.strategy in SLOW_EVALUATE_STRATEGIES:
         raise HTTPException(
             status_code=400,
@@ -660,6 +598,7 @@ async def evaluate_signal_async(
                 ),
             },
         )
+    _validate_params(request.strategy, request.params)
 
     n_contracts = int(request.params.get("n_contracts", 4))
     raise_if_insufficient_curve_coverage(
@@ -669,8 +608,7 @@ async def evaluate_signal_async(
         n_contracts=n_contracts,
     )
 
-    now = datetime.datetime.now(datetime.UTC)
-    job_id = f"{now.strftime('%Y%m%d_%H%M%S')}_eval_{request.strategy}_{request.asset}"
+    job_id = time_stamped_id("eval", request.strategy, request.asset)
     _evaluate_tasks[job_id] = {"status": "queued", "result": None, "error": None}
     background_tasks.add_task(_run_evaluate_task, job_id=job_id, request=request)
     logger.info("Evaluate job queued: %s", job_id)

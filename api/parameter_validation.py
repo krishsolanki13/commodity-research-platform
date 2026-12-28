@@ -18,7 +18,6 @@ from src.signal.entry_rules import resolve_entry_rule
 from src.validation.wfo import build_grid
 
 _ERROR_CODE = "INVALID_PARAMETERS"
-_ALLOWED_TEXT: dict[str, tuple[str, ...]] = {"gate": ("expanding", "none")}
 _OPEN_MINIMUM = frozenset({"gate_alpha"})
 _CATALOG: dict[str, dict[str, ParamSpec]] = {
     strategy.name: {spec.name: spec for spec in strategy.params_schema}
@@ -38,7 +37,7 @@ def _reject(name: str, message: str) -> ApiError:
 def _check_value(spec: ParamSpec, value: Any) -> None:
     name = spec.name
     if spec.kind == "str":
-        allowed = _ALLOWED_TEXT.get(name, ())
+        allowed = spec.choices or []
         if value not in allowed:
             raise _reject(name, f"{name} must be one of: {', '.join(allowed)}")
         return
