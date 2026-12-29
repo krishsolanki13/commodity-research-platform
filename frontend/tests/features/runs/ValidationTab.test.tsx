@@ -210,6 +210,21 @@ describe('ValidationReportView', () => {
     expect(screen.getByRole('columnheader', { name: 'Later window Sharpe' })).toBeInTheDocument()
   })
 
+  // Input: 4 valid folds of 5; the server also averages the fold that is not valid
+  it('fixed parameters: the hint of both means names every fold with a Sharpe', () => {
+    render(
+      <ValidationReportView report={baseReport({ n_folds_requested: 5, n_folds_valid: 4 })} />,
+      {
+        wrapper: Wrapper,
+      }
+    )
+    const hints = [...document.querySelectorAll('[data-hint]')].map((node) =>
+      node.getAttribute('data-hint')
+    )
+    const means = hints.filter((hint) => hint?.startsWith('Mean over'))
+    expect(means).toEqual(Array(2).fill('Mean over all folds with a Sharpe, valid or not'))
+  })
+
   // Input: a report of an optimisation
   it('optimisation: shows the track, its scope and what was counted', () => {
     render(<ValidationReportView report={optimisedReport()} />, { wrapper: Wrapper })

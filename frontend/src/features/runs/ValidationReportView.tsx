@@ -23,6 +23,7 @@ import { dec, MINUS } from '@/lib/fmt'
 
 const HEADING = 'text-xs font-medium uppercase tracking-wide text-text-secondary'
 const LINE = 'font-mono text-xs text-text-secondary'
+const LATER_WINDOW_MEAN = 'Mean over all folds with a Sharpe, valid or not'
 
 function probability(value: number | null): string | null {
   return value === null ? null : dec(value, 3)
@@ -84,13 +85,13 @@ function StabilityResult({ report }: { report: ValidationReport }) {
       value: sharpe(report.outsample_sharpe),
       format: 'raw',
       tone: 'neutral',
-      hint: 'Mean over the valid folds',
+      hint: LATER_WINDOW_MEAN,
     },
     {
       label: 'MEAN LATER-WINDOW RETURN',
       value: report.outsample_return,
       format: 'percent',
-      hint: 'Mean over the valid folds',
+      hint: LATER_WINDOW_MEAN,
     },
   ]
   return (

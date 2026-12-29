@@ -8,6 +8,9 @@
  * Long/Short periods from position data are rendered as markArea bands on
  * the signal pane only (green = Long, red = Short). The position pane is removed.
  *
+ * Both panes use the dates of the prices, so one horizontal position is the same day in both.
+ * A date without a signal is a gap in the signal pane.
+ *
  * CRITICAL constraints:
  *   - Price yAxis: min/max callbacks (supports negative prices; WTI)
  *   - All line series: connectNulls: false
@@ -35,6 +38,21 @@ function isPriceOhlcv(series: ColumnarSeries | null | undefined): boolean {
     Array.isArray(cols.low) &&
     Array.isArray(cols.close)
   )
+}
+
+/** Values of a series on the given dates, null where the series has none. */
+function valuesOn(dates: number[], series: ColumnarSeries, column: string): (number | null)[] {
+  const values = series.columns[column] ?? []
+  const byDate = new Map(series.index.map((date, i) => [date, values[i] ?? null]))
+  return dates.map((date) => byDate.get(date) ?? null)
+}
+
+/** A value between two gaps gets a dot, because a line of one point is not visible. */
+function withDots(values: (number | null)[]) {
+  return values.map((value, i) => {
+    const alone = (values[i - 1] ?? null) === null && (values[i + 1] ?? null) === null
+    return value !== null && alone ? { value, symbol: 'circle' } : value
+  })
 }
 
 // ---------------------------------------------------------------------------
@@ -83,31 +101,27 @@ function SignalOverlayChartInner({ ohlcv, raw, position, theme }: SignalOverlayC
     const index = ohlcv.index
 
     // ECharts candlestick data order: [open, close, low, high]
-    const candleData = index
-      .map((_t, i) => {
-        const o = open[i]
-        const c = close[i]
-        const l = low[i]
-        const h = high[i]
-        if (o == null || c == null || l == null || h == null) return null
-        return [o, c, l, h]
-      })
-      .filter(Boolean) as number[][]
+    // A date without prices keeps its place, or the later candles would move to earlier dates
+    const candleData = index.map((_t, i) => {
+      const o = open[i]
+      const c = close[i]
+      const l = low[i]
+      const h = high[i]
+      if (o == null || c == null || l == null || h == null) return '-'
+      return [o, c, l, h]
+    })
 
-    if (candleData.length === 0) return
+    if (candleData.every((candle) => candle === '-')) return
 
     const chart = echarts.init(divRef.current, null, { renderer: 'canvas' })
     chartRef.current = chart
     ctx?.onChartReady(chart)
 
-    const rawCols = raw.columns as Record<string, (number | null)[]>
-    const rawValues = rawCols['raw'] ?? []
-
-    const posCols = position.columns as Record<string, (number | null)[]>
-    const posValues = posCols['position'] ?? []
+    const rawValues = valuesOn(index, raw, 'raw')
+    const posValues = valuesOn(index, position, 'position')
 
     // Compute contiguous Long and Short periods from position data.
-    // Threshold 0.5: catches +1 as Long, -1 as Short; treats 0 as Flat (no band).
+    // Threshold 0.5: catches +1 as Long, -1 as Short; treats 0 and no signal as Flat (no band).
     // Values stored as strings: ECharts category axis matches markArea xAxis values
     // by string equality internally, so String() is required for bands to render.
     const longPeriods: [string, string][] = []
@@ -123,19 +137,18 @@ function SignalOverlayChartInner({ ohlcv, raw, position, theme }: SignalOverlayC
       if (currentType !== periodType) {
         if (periodType !== null && periodStart !== null) {
           const endIdx = Math.max(0, i - 1)
-          if (periodType === 'long') longPeriods.push([periodStart, String(position.index[endIdx])])
-          if (periodType === 'short')
-            shortPeriods.push([periodStart, String(position.index[endIdx])])
+          if (periodType === 'long') longPeriods.push([periodStart, String(index[endIdx])])
+          if (periodType === 'short') shortPeriods.push([periodStart, String(index[endIdx])])
         }
-        periodStart = currentType !== null ? String(position.index[i]) : null
+        periodStart = currentType !== null ? String(index[i]) : null
         periodType = currentType
       }
     }
     // Close final open period
     if (periodType !== null && periodStart !== null) {
-      const lastIdx = position.index.length - 1
-      if (periodType === 'long') longPeriods.push([periodStart, String(position.index[lastIdx])])
-      if (periodType === 'short') shortPeriods.push([periodStart, String(position.index[lastIdx])])
+      const lastIdx = index.length - 1
+      if (periodType === 'long') longPeriods.push([periodStart, String(index[lastIdx])])
+      if (periodType === 'short') shortPeriods.push([periodStart, String(index[lastIdx])])
     }
 
     // Rebuild band colors at 8% opacity — bands are background context only,
@@ -188,7 +201,7 @@ function SignalOverlayChartInner({ ohlcv, raw, position, theme }: SignalOverlayC
           // xAxis[1] — signal pane — now the bottom pane, shows date labels
           gridIndex: 1,
           type: 'category' as const,
-          data: raw.index,
+          data: index,
           axisLabel: {
             show: true,
             color: theme.secondaryText,
@@ -328,7 +341,7 @@ function SignalOverlayChartInner({ ohlcv, raw, position, theme }: SignalOverlayC
           name: 'Signal',
           xAxisIndex: 1,
           yAxisIndex: 1,
-          data: rawValues,
+          data: withDots(rawValues),
           connectNulls: false, // ← mandatory: gaps, never interpolate nulls
           lineStyle: { color: theme.amber, width: 1.5 },
           itemStyle: { color: theme.amber },

@@ -151,4 +151,67 @@ describe('SignalOverlayChart', () => {
     expect(mockChartInstance.setOption).not.toHaveBeenCalled()
     expect(screen.getByText(/No chart data for this window/i)).toBeInTheDocument()
   })
+
+  describe('dates without a signal', () => {
+    const DAY = 86_400_000
+    const dates = [0, 1, 2, 3, 4, 5, 6, 7].map((n) => 1745798400000 + n * DAY)
+    const flat = dates.map(() => 100)
+    const prices: ColumnarSeries = {
+      index: dates,
+      columns: { open: flat, high: flat, low: flat, close: flat },
+    }
+    // The server sends only the dates with a signal: the first two, the fifth and the last two
+    const kept = [dates[0], dates[1], dates[4], dates[6], dates[7]]
+    const raw: ColumnarSeries = { index: kept, columns: { raw: [1.5, 1.4, 1.2, 1.1, 1.3] } }
+    const position: ColumnarSeries = { index: kept, columns: { position: [1, 1, 1, 1, 1] } }
+
+    interface DrawnOption {
+      xAxis: Array<{ data: number[] }>
+      series: Array<{ data: unknown[]; markArea?: { data: Array<[{ xAxis: string }, object]> } }>
+    }
+
+    function draw(ohlcv: ColumnarSeries): DrawnOption {
+      render(<SignalOverlayChart ohlcv={ohlcv} raw={raw} position={position} />, {
+        wrapper: Wrapper,
+      })
+      return mockChartInstance.setOption.mock.calls.at(-1)![0] as DrawnOption
+    }
+
+    // Input: 8 dates with prices, 5 of them with a signal; before, the signal pane had 5 dates
+    // and its second and third point stood side by side
+    it('both panes have the same dates and the signal has a gap', () => {
+      const option = draw(prices)
+      expect(option.xAxis[0].data).toEqual(dates)
+      expect(option.xAxis[1].data).toEqual(dates)
+      expect(option.series[1].data).toEqual([
+        1.5,
+        1.4,
+        null,
+        null,
+        { value: 1.2, symbol: 'circle' },
+        null,
+        1.1,
+        1.3,
+      ])
+    })
+
+    // Input: long on all five dates; before, one band covered the three dates without a signal
+    it('a position band ends at a gap', () => {
+      const bands = draw(prices).series[1].markArea!.data
+      expect(bands.map(([start, end]) => [start.xAxis, (end as { xAxis: string }).xAxis])).toEqual([
+        [String(dates[0]), String(dates[1])],
+        [String(dates[4]), String(dates[4])],
+        [String(dates[6]), String(dates[7])],
+      ])
+    })
+
+    // Input: no open on the second date; before, every later candle moved one date to the left
+    it('a date without a price keeps its place', () => {
+      const open = flat.map((value, i) => (i === 1 ? null : value))
+      const candles = draw({ ...prices, columns: { ...prices.columns, open } }).series[0].data
+      expect(candles).toHaveLength(dates.length)
+      expect(candles[1]).toBe('-')
+      expect(candles[2]).toEqual([100, 100, 100, 100])
+    })
+  })
 })
