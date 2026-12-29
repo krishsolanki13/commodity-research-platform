@@ -61,11 +61,9 @@ function PCTimeSeriesInner({ factorSeries, indexEpochMs, pcLabels, theme }: Inne
       },
       yAxis: {
         type: 'value',
-        axisLabel: {
-          color: textSecondary,
-          fontSize: 11,
-          formatter: (v: number) => dec(v, 1),
-        },
+        // No formatter: the chart prints as many decimals as its ticks need. The factors are
+        // daily changes near 0.01, which a fixed number of decimals would round to 0.
+        axisLabel: { color: textSecondary, fontSize: 11 },
         splitLine: { lineStyle: { color: borderColor } },
         axisLine: { show: false },
         axisTick: { show: false },
@@ -93,7 +91,7 @@ function PCTimeSeriesInner({ factorSeries, indexEpochMs, pcLabels, theme }: Inne
             .map(
               (p) =>
                 `${p.marker}${p.seriesName}&nbsp;&nbsp;<b>${
-                  p.value !== null && p.value !== undefined ? dec(p.value, 3) : '—'
+                  p.value !== null && p.value !== undefined ? dec(p.value, 4) : '—'
                 }</b>`
             )
             .join('<br>')

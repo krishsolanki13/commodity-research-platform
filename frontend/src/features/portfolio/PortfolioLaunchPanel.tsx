@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { usePortfolioLaunch, usePortfolioStatus } from '@/api/hooks'
 import { ErrorState } from '@/components/layout/ErrorState'
 import { RequestError } from '@/components/layout/RequestError'
@@ -36,6 +36,7 @@ export function PortfolioLaunchPanel({
 
   const launch = usePortfolioLaunch()
   const status = usePortfolioStatus(pollingRunId)
+  const reportedRunId = useRef<string | null>(null)
 
   useEffect(() => {
     if (!launchTime) return
@@ -46,7 +47,14 @@ export function PortfolioLaunchPanel({
   }, [launchTime])
 
   useEffect(() => {
-    if (status.data?.status === 'complete' && pollingRunId) {
+    // The parent passes a new function on each render and renders again when told of the run, so
+    // each launch is reported only once
+    if (
+      status.data?.status === 'complete' &&
+      pollingRunId &&
+      reportedRunId.current !== pollingRunId
+    ) {
+      reportedRunId.current = pollingRunId
       // Prefer a clean artifact id from status when present; else strip poll_ prefix
       const statusRunId = status.data.run_id
       const artifactId = (
