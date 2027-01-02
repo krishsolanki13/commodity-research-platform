@@ -1,7 +1,9 @@
 import type { components } from '@/api/schema'
+import { icUncertainty, NOT_DISTINGUISHABLE } from '@/lib/evidence'
 import { fmt } from '@/lib/fmt'
 import { cn } from '@/lib/cn'
 import { BlockIcirStat } from '@/components/data/BlockIcirStat'
+import { IcUncertainty } from '@/components/data/IcStat'
 import { Button } from '@/ui/button'
 import { LoadingSkeleton } from '@/components/layout/LoadingSkeleton'
 
@@ -42,8 +44,12 @@ function getVerdictText(band: ICBand | null): string {
   }
 }
 
-function getThresholdText(band: ICBand | null): string {
+function getThresholdText(band: ICBand | null, nearZero: boolean): string {
   if (band === null) return 'Compute IC before launching a backtest'
+  if (nearZero && band !== 'noise') {
+    const range = band.startsWith('weak') ? '0.02 \u2264 |IC| < 0.05' : '|IC| \u2265 0.05'
+    return `${range}, but two standard errors are larger: ${NOT_DISTINGUISHABLE}.`
+  }
   switch (band) {
     case 'noise':
       return '|IC| < 0.02 — signal is likely random. Investigate further or try different parameters.'
@@ -69,6 +75,7 @@ export function ICGateStrip({
   const band = evaluation?.ic_band ?? null
   const bandColor = getBandColor(band)
   const bgClass = getBgClass(band)
+  const uncertainty = icUncertainty(evaluation?.ic, evaluation?.ic_se)
 
   const isEnabled = evaluation !== null && band !== 'noise' && band !== null
   const isWeak = band === 'weak_positive' || band === 'weak_inverse'
@@ -89,7 +96,9 @@ export function ICGateStrip({
         >
           {getVerdictText(band)}
         </span>
-        <span className="text-xs text-text-secondary">{getThresholdText(band)}</span>
+        <span className="text-xs text-text-secondary">
+          {getThresholdText(band, uncertainty?.nearZero ?? false)}
+        </span>
       </div>
 
       {/* Center: IC, the metric of the gate, and the block ICIR beside it */}
@@ -99,6 +108,7 @@ export function ICGateStrip({
           <span style={{ color: bandColor }} className="font-mono text-metric">
             {evaluation?.ic != null ? fmt.ic(evaluation.ic) : '—'}
           </span>
+          <IcUncertainty evaluation={evaluation} />
         </div>
         <BlockIcirStat evaluation={evaluation} className="items-center" />
       </div>

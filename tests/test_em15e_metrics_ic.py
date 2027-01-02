@@ -146,7 +146,9 @@ def _patch_inputs(
         def __init__(self, config: object) -> None:
             pass
 
-        def load(self, asset: str) -> pd.DataFrame:
+        def load(
+            self, asset: str, start: object = None, end: object = None
+        ) -> pd.DataFrame:
             return ohlcv
 
     class _Pipeline:

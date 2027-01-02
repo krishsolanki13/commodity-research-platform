@@ -8,6 +8,8 @@ Module 6 for the metric formula specifications.
 from __future__ import annotations
 
 import math
+from collections.abc import Sequence
+from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
@@ -40,17 +42,18 @@ def compute_daily_returns(
 
 def compute_scalar_metrics(
     backtest_result: BacktestResult,
-) -> dict[str, float]:
+) -> dict[str, Any]:
     """Compute all scalar performance metrics from a BacktestResult.
 
     All values are guaranteed finite (no NaN, no inf) for any valid
-    BacktestResult with equity_curve[0] = initial_capital_usd.
+    BacktestResult with equity_curve[0] = initial_capital_usd. profit_factor is
+    None without a losing trade, because the ratio is then not defined.
 
     Args:
         backtest_result: Complete BacktestResult from VectorizedBacktester.run().
 
     Returns:
-        Dict mapping metric name to float. See Architecture Section 7 for
+        Dict mapping metric name to value. See Architecture Section 7 for
         the complete list of expected keys.
     """
     equity = backtest_result.equity_curve
@@ -199,14 +202,14 @@ def _win_rate(trades: list[TradeRecord]) -> float:
     return sum(1 for t in trades if t.net_pnl > 0) / len(trades)
 
 
-def _profit_factor(trades: list[TradeRecord]) -> float:
-    if not trades:
-        return 0.0
+def _profit_factor(trades: list[TradeRecord]) -> float | None:
+    """Sum of the winning trades over the sum of the losing ones.
+
+    None without a losing trade: there is nothing to divide by.
+    """
     winning = sum(t.net_pnl for t in trades if t.net_pnl > 0)
     losing = abs(sum(t.net_pnl for t in trades if t.net_pnl < 0))
-    if losing < 1e-10:
-        return winning if winning > 0 else 0.0
-    return winning / losing
+    return winning / losing if losing >= 1e-10 else None
 
 
 def _avg_duration(trades: list[TradeRecord]) -> float:
@@ -233,13 +236,53 @@ def _turnover(positions: pd.Series) -> float:
     return float(position_sign.diff().abs().mean())
 
 
+@dataclass(frozen=True)
+class TradeAverages:
+    """Averages and extremes of a set of trades. None without a trade."""
+
+    n_trades: int
+    avg_duration_bars: float | None
+    avg_win: float | None
+    avg_loss: float | None
+    largest_win: float | None
+    largest_loss: float | None
+
+
+def trade_averages(
+    net_pnls: Sequence[float], durations: Sequence[float]
+) -> TradeAverages:
+    """Summarise trades given as columns, e.g. a filtered trade log.
+
+    Over all trades of a run the figures equal the scalar metrics of the run.
+
+    Args:
+        net_pnls: Net P&L of every trade in USD.
+        durations: Bars held of every trade, in the same order.
+    """
+    if len(net_pnls) == 0:
+        return TradeAverages(0, None, None, None, None, None)
+    avg_win, avg_loss, largest_win, largest_loss = _pnl_stats(list(net_pnls))
+    return TradeAverages(
+        n_trades=len(net_pnls),
+        avg_duration_bars=float(sum(durations) / len(durations)),
+        avg_win=avg_win,
+        avg_loss=avg_loss,
+        largest_win=largest_win,
+        largest_loss=largest_loss,
+    )
+
+
 def _trade_pnl_stats(
     trades: list[TradeRecord],
 ) -> tuple[float, float, float, float]:
     """Return (avg_win, avg_loss, largest_win, largest_loss). All 0.0 if no trades."""
-    if not trades:
+    return _pnl_stats([t.net_pnl for t in trades])
+
+
+def _pnl_stats(net_pnls: list[float]) -> tuple[float, float, float, float]:
+    """Average and largest winner and loser of a list of trade results."""
+    if not net_pnls:
         return 0.0, 0.0, 0.0, 0.0
-    net_pnls = [t.net_pnl for t in trades]
     winners = [p for p in net_pnls if p > 0]
     losers = [p for p in net_pnls if p < 0]
     avg_win = float(sum(winners) / len(winners)) if winners else 0.0

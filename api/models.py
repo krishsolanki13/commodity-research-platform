@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import datetime
 import math
-from typing import Any, Literal
+from typing import Any, Literal, Self
 
 import pandas as pd
 from pydantic import (
@@ -15,6 +15,9 @@ from pydantic import (
 from pydantic_core import PydanticCustomError
 
 # ── Shared primitives ─────────────────────────────────────────────────────────
+
+# The one severity rule of src.data.acquisition_qc.QCReport
+DataHealth = Literal["ok", "warn", "crit", "missing"]
 
 
 class ColumnarSeries(BaseModel):
@@ -77,15 +80,19 @@ class AssetSummaryResponse(BaseModel):
     realized_vol_63d: float | None  # annualized fraction
     avg_volume_20d: float | None
     bar_count: int
-    data_health: Literal["ok", "warn", "crit", "missing"]
-    flagged_anomalies: int
+    data_health: DataHealth
+    flagged_anomalies: int  # bars flagged by the quality check
+    return_1y: float | None  # over 252 bars; None under 253 bars
+    closes_20d: list[float | None]  # the last 20 closes, for the mini chart
 
 
 class UniverseResponse(BaseModel):
     assets: list[AssetMetadata]
     summaries: dict[str, AssetSummaryResponse]  # keyed by asset name
     total_runs: int
-    last_ingestion: str | None  # ISO datetime UTC
+    prices_to: str | None  # ISO date: the oldest last price date of the markets
+    last_ingestion: str | None
+    # ISO datetime UTC: when the newest processed price file was written
 
 
 class OhlcvResponse(BaseModel):
@@ -96,6 +103,35 @@ class OhlcvResponse(BaseModel):
     bars_original: int  # bars before downsampling
     downsampled: bool
     data: ColumnarSeries  # columns: open, high, low, close, volume
+
+
+class ReturnDistributionResponse(BaseModel):
+    """Histogram of the daily price returns of one market, as fractions.
+
+    counts[i] returns lie between edges[i] and edges[i + 1]. All bins have one
+    width except the first and the last, which reach to the smallest and the
+    largest return. The counts add up to n.
+    """
+
+    asset: str
+    from_date: str
+    to_date: str
+    n: int
+    edges: list[float]
+    counts: list[int]
+    mean: float | None
+    median: float | None
+
+
+class CumulativeReturnsResponse(BaseModel):
+    """Return of each market since its first price of the period, as a fraction.
+
+    Every series is on the trading days of its own market, so the dates differ.
+    """
+
+    from_date: str | None
+    to_date: str | None
+    series: dict[str, ColumnarSeries]  # keyed by asset name; one "value" column
 
 
 # ── Features ──────────────────────────────────────────────────────────────────
@@ -201,11 +237,11 @@ class DecayEntry(BaseModel):
     ic: float | None  # None if insufficient data
 
 
-class EvaluationWindow(BaseModel):
-    """The period a launch evaluates the signal on. null is an open end."""
+class DateWindow(BaseModel):
+    """Two dates in ISO form, in order. null is an open end."""
 
-    from_date: str | None
-    to_date: str | None
+    from_date: str | None = None
+    to_date: str | None = None
 
     @field_validator("from_date", "to_date")
     @classmethod
@@ -221,13 +257,20 @@ class EvaluationWindow(BaseModel):
         return parsed.isoformat()
 
     @model_validator(mode="after")
-    def _ordered(self) -> EvaluationWindow:
+    def _ordered(self) -> Self:
         # ISO dates sort as text.
         if self.from_date and self.to_date and self.from_date > self.to_date:
             raise PydanticCustomError(
                 "invalid_window", "from_date must not be after to_date"
             )
         return self
+
+
+class EvaluationWindow(DateWindow):
+    """The period a launch evaluates the signal on. null is an open end."""
+
+    from_date: str | None
+    to_date: str | None
 
 
 class EvaluationWindowUsed(BaseModel):
@@ -261,6 +304,8 @@ class SignalEvaluationData(BaseModel):
     rank_decay: list[DecayEntry] | None = None  # rank IC at horizons 1, 2, 5, 10, 20
     icir_rolling_overlapping: float | None = None  # ICIR from overlapping windows
     window: EvaluationWindowUsed | None = None  # null on older runs
+    n_obs: int | None = None  # pairs of signal and next return
+    ic_se: float | None = None  # 1 / sqrt(n_obs); null on older runs
 
 
 class SignalEvaluateRequest(BaseModel):
@@ -382,6 +427,7 @@ class RunListItem(BaseModel):
     win_rate: float | None
     n_trades: int | None
     ic: float | None
+    ic_se: float | None  # null on older runs
     ic_band: str | None
     executed_at: str
 
@@ -401,14 +447,17 @@ class RunDetailResponse(BaseModel):
     from_date: str
     to_date: str
     params: dict[str, Any]  # complete params.json content
-    metrics: dict[str, float | None]  # all 16 scalar metrics from metrics.json
+    metrics: dict[str, float | None]
+    # the scalar metrics of metrics.json; profit_factor is null without a losing trade
     provenance: ProvenanceInfo
     signal_evaluation: SignalEvaluationData | None  # None = override was used
 
 
 class SeriesResponse(BaseModel):
     run_id: str
-    name: Literal["equity_curve", "pnl", "positions"]
+    name: Literal[
+        "equity_curve", "pnl", "positions", "rolling_sharpe_63", "rolling_drawdown"
+    ]
     data: ColumnarSeries  # single "value" column
 
 
@@ -427,6 +476,8 @@ class TradeRecord(BaseModel):
 
 
 class TradeStats(BaseModel):
+    """Statistics over all trades of the active filter, not of one page."""
+
     n_trades: int
     avg_duration_bars: float | None
     avg_win: float | None
@@ -450,14 +501,16 @@ class CompareRunSummary(BaseModel):
     strategy: str
     params: dict[str, Any]
     metrics: dict[str, float | None]
+    metrics_vs_first: dict[str, float | None]
+    # each metric minus that of the first run; null where either is missing
     from_date: str
     to_date: str
 
 
 class AlignedRunSeries(BaseModel):
     run_id: str
-    equity_normalized: ColumnarSeries  # % of initial capital
-    rolling_sharpe_63: ColumnarSeries  # aligned to intersection window
+    equity_normalized: ColumnarSeries
+    # percent since the first shared date: 12.5 stands for +12.5%
 
 
 class CompareRequest(BaseModel):
@@ -476,15 +529,13 @@ class CompareResponse(BaseModel):
 # ── Portfolio ─────────────────────────────────────────────────────────────────
 
 
-class PortfolioLaunchRequest(BaseModel):
+class PortfolioLaunchRequest(DateWindow):
     strategy: str
     params: dict[str, Any]
     assets: list[str] | None = None  # None = all 6 assets
-    from_date: str | None = None  # ISO 8601: "2020-01-01"
-    to_date: str | None = None  # ISO 8601: "2024-12-31"
-    initial_capital_per_asset: float = 1_000_000.0
-    commission_per_trade: float = 5.0
-    slippage_ticks: int = 1
+    initial_capital_per_asset: float = Field(default=1_000_000.0, gt=0)
+    commission_per_trade: float = Field(default=5.0, ge=0)
+    slippage_ticks: int = Field(default=1, ge=0)
     sizing_method: Literal["fixed_notional", "volatility_scaled"] = "fixed_notional"
     notional_usd: float = 100_000.0
     target_annual_vol: float = 0.01
@@ -519,6 +570,7 @@ class PortfolioSummaryResponse(BaseModel):
     # Keys: total_return, cagr, sharpe, sortino, calmar, max_drawdown,
     #       portfolio_vol, n_trading_days
     absolute_pnl_by_asset: dict[str, float]  # always-stable USD attribution
+    pnl_pct_by_asset: dict[str, float]  # the same as a fraction of the asset's capital
     asset_contributions: dict[str, float] | None  # None when |total_pnl/capital| < 1%
     per_asset_headlines: list[PortfolioAssetHeadline]
     git_sha: str = "unknown"
@@ -628,6 +680,7 @@ class PortfolioEquityResponse(BaseModel):
         ColumnarSeries  # columns: {"value": [...]}; starts at initial_capital_total
     )
     portfolio_pnl: ColumnarSeries  # daily PnL series
+    portfolio_drawdown: ColumnarSeries  # from the highest equity so far; 0 or below
 
 
 class PortfolioRunListItem(BaseModel):
@@ -678,8 +731,8 @@ class AssetDataStatus(BaseModel):
     from_date: str | None
     to_date: str | None
     last_ingested: str | None  # ISO datetime UTC
-    flagged_anomalies: int
-    data_health: Literal["ok", "warn", "crit", "missing"]
+    flagged_anomalies: int  # flagged bars; 0 with the one flag of a missing file
+    data_health: DataHealth
     flags: list[DataFlag]
 
 
@@ -754,6 +807,7 @@ ChainReason = Literal[
 class CurvePointResponse(BaseModel):
     ticker: str
     close: float
+    vs_front: float | None  # close / front close - 1; None if the front is not > 0
     days_to_delivery: int
     data_date: str
 
@@ -832,7 +886,13 @@ class CurveValidDatesResponse(BaseModel):
 
 
 class ValidationLaunchRequest(BaseModel):
-    """Request body for POST /api/validation/run."""
+    """Request body for POST /api/validation/run.
+
+    With run_id the validation trades as that run did: its sizing, costs, capital
+    and period. Asset, strategy and parameters must then be those of the run, and
+    the fields below it must be absent. Without run_id each of those fields that
+    is absent takes the platform default, over the whole price history.
+    """
 
     asset: str
     strategy_name: str
@@ -842,6 +902,44 @@ class ValidationLaunchRequest(BaseModel):
     mode: Literal["optimise", "fixed"] = "optimise"
     # Partial parameter maps that replace the configured grid (optimise only).
     grid: list[dict[str, object]] | None = None
+    run_id: str | None = None
+    sizing_method: Literal["fixed_notional", "volatility_scaled"] | None = None
+    notional_usd: float | None = Field(default=None, gt=0)
+    target_annual_vol: float | None = Field(default=None, gt=0)
+    commission_per_trade: float | None = Field(default=None, ge=0)
+    slippage_ticks: int | None = Field(default=None, ge=0)
+    initial_capital: float | None = Field(default=None, gt=0)
+
+    @model_validator(mode="after")
+    def _one_basis(self) -> Self:
+        given = [name for name in _EXECUTION_FIELDS if getattr(self, name) is not None]
+        if self.run_id is not None and given:
+            raise PydanticCustomError(
+                "two_bases",
+                "run_id already sets the sizing, costs and capital; remove {names}",
+                {"names": ", ".join(given)},
+            )
+        if self.sizing_method != "volatility_scaled" and self.target_annual_vol:
+            raise PydanticCustomError(
+                "target_without_scaling",
+                "target_annual_vol needs sizing_method volatility_scaled",
+            )
+        if self.sizing_method == "volatility_scaled" and self.notional_usd:
+            raise PydanticCustomError(
+                "notional_with_scaling",
+                "notional_usd needs sizing_method fixed_notional",
+            )
+        return self
+
+
+_EXECUTION_FIELDS = (
+    "sizing_method",
+    "notional_usd",
+    "target_annual_vol",
+    "commission_per_trade",
+    "slippage_ticks",
+    "initial_capital",
+)
 
 
 class ValidationStatusResponse(BaseModel):
@@ -890,6 +988,21 @@ class ParameterStabilityResponse(BaseModel):
 
     parameters: dict[str, object]
     n_folds: int
+
+
+class ValidationExecutionResponse(BaseModel):
+    """What a validation traded with."""
+
+    source: Literal["defaults", "request", "run"]
+    run_id: str | None
+    sizing: dict[str, Any]  # as in params.json of a run, e.g. {"sizer": ...}
+    sizing_recorded: bool
+    # False: the run is older than the record of the sizing; the default was used
+    commission_per_trade: float  # USD
+    slippage_ticks: int
+    initial_capital_usd: float
+    first_bar: str  # ISO date
+    last_bar: str
 
 
 class ValidationReportResponse(BaseModel):
@@ -948,6 +1061,7 @@ class ValidationReportResponse(BaseModel):
     oos_series: ColumnarSeries | None = None  # columns: return, equity
     n_folds_requested: int | None = None
     n_folds_valid: int | None = None
+    execution: ValidationExecutionResponse | None = None  # null on older reports
 
 
 class RollingICResponse(BaseModel):
@@ -957,14 +1071,17 @@ class RollingICResponse(BaseModel):
       - index: epoch-ms timestamps
       - columns.rolling_ic: IC values in [-1, 1] or null for first window-1 bars
 
-    Consistent with static IC (RawSignal-based). ICRollingChart frontend
-    component (F5) consumes this response; wiring deferred to FEP.
+    Consistent with the static IC: the signal is built on the prices of the same
+    period, and the return definition is the same.
     """
 
     asset: str
     strategy_name: str
     parameters: dict[str, object]
     window: int
+    from_date: str | None  # the period asked for; null is an open end
+    to_date: str | None
+    ic_se: float  # standard error of each value: 1 / sqrt(window)
     data: ColumnarSeries
 
 
@@ -1049,13 +1166,20 @@ class PortfolioRegimeJobRequest(BaseModel):
 
 
 class PortfolioRegimeAttributionResponse(BaseModel):
+    """Regime attribution of a portfolio.
+
+    The P&L of a regime on a day is the P&L of the assets that are in it on that
+    day. n_days counts the portfolio days with at least one such asset.
+    """
+
     portfolio_run_id: str
     n_assets_computed: int
     assets_computed: list[str] = []
     computation_date: str = ""
     portfolio_regime_metrics: dict[str, RegimeMetricsResponse] = {}
+    regime_coverage: dict[str, float] = {}
+    # mean share of days over the assets; "insufficient" = no valid curve
     dominant_regime: str = ""
-    asset_weights: dict[str, float] = {}
     git_sha: str = "unknown"
     dirty_flag: bool = False
     package_versions: dict[str, str] = Field(default_factory=dict)
@@ -1098,6 +1222,7 @@ class SweepResultResponse(BaseModel):
     n_failed: int
     computation_date: str
     runs: list[SweepRunSummaryResponse]
+    best_run_id: str | None = None  # the completed run with the highest Sharpe
     git_sha: str = "unknown"
     dirty_flag: bool = False
     package_versions: dict[str, str] = Field(default_factory=dict)
@@ -1121,8 +1246,9 @@ class SweepListResponse(BaseModel):
 class QCReportResponse(BaseModel):
     """Response for GET /api/system/data/qc.
 
-    On-demand data quality assessment for one asset's OHLCV history.
-    Computed from the processed Parquet file at request time.
+    Data quality of one asset's OHLCV history, made from the processed price file
+    and kept until that file changes. data_health follows one rule on every
+    screen: "crit" needs a structural fault, a note never lowers it.
     """
 
     asset: str
@@ -1131,10 +1257,14 @@ class QCReportResponse(BaseModel):
     from_date: str
     to_date: str
     zero_volume_days: int
-    ohlc_violations: int
+    ohlc_violations: int  # bars with the high under the low
+    duplicate_dates: int = 0  # bars that share their date with another bar
+    close_outside_range: int = 0  # settlement outside the day's range: a note
     large_gap_flags: int
-    data_health: str  # "ok" | "warn" | "crit"
+    flagged_anomalies: int = 0
+    data_health: DataHealth
     anomalies: list[str] = []
+    notes: list[str] = []
 
 
 class COTRecordResponse(BaseModel):

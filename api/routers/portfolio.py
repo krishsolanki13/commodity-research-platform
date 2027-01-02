@@ -1,11 +1,12 @@
 from __future__ import annotations
 
+import datetime
 import json
 import logging
 import traceback
 from dataclasses import asdict
 from pathlib import Path
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Query
 
@@ -30,6 +31,9 @@ from api.models import (
 from api.parameter_validation import validate_strategy_params
 from src.core.ids import time_stamped_id
 from src.core.provenance import as_json_fields
+
+if TYPE_CHECKING:
+    import pandas as pd
 
 router = APIRouter(prefix="/api/portfolio", tags=["portfolio"])
 
@@ -71,7 +75,7 @@ def _symmetrize_rolling(
             )
             corr_ba = RollingCorrSeries(
                 asset_a=b,
-                asset_b=b,
+                asset_b=a,
                 data=series_to_columnar(series, col_name="value"),
             )
             result.setdefault(a, {})[b] = corr_ab
@@ -80,6 +84,11 @@ def _symmetrize_rolling(
 
 
 # ── Portfolio artifact helpers ─────────────────────────────────────────────────
+
+
+def _parse_date(value: str | None) -> datetime.date | None:
+    """Parse a date that the request model has checked."""
+    return None if value is None else datetime.date.fromisoformat(value)
 
 
 def _portfolio_runs_dir() -> Path:
@@ -152,31 +161,12 @@ def _run_portfolio_task(
         )
 
         cfg = Config.load()
+        cfg.costs = {
+            **cfg.costs,
+            "default_commission_usd": request.commission_per_trade,
+            "default_slippage_ticks": request.slippage_ticks,
+        }
         assets = request.assets or _DEFAULT_ASSETS
-
-        import datetime as _dt  # noqa: PLC0415
-
-        parsed_from: _dt.date | None = None
-        parsed_to: _dt.date | None = None
-
-        if request.from_date:
-            try:
-                parsed_from = _dt.date.fromisoformat(request.from_date)
-            except ValueError:
-                # Invalid date format — ignore and run full history
-                logger.warning(
-                    "Invalid from_date '%s' — running full history",
-                    request.from_date,
-                )
-
-        if request.to_date:
-            try:
-                parsed_to = _dt.date.fromisoformat(request.to_date)
-            except ValueError:
-                logger.warning(
-                    "Invalid to_date '%s' — running full history",
-                    request.to_date,
-                )
 
         if request.sizing_method == "volatility_scaled":
             sizer: PositionSizer = VolatilityScaledSizer(
@@ -191,8 +181,9 @@ def _run_portfolio_task(
             strategy_name=request.strategy,
             parameters=request.params,
             sizer=sizer,
-            from_date=parsed_from,
-            to_date=parsed_to,
+            from_date=_parse_date(request.from_date),
+            to_date=_parse_date(request.to_date),
+            initial_capital_usd=request.initial_capital_per_asset,
             # The run keeps the id of its launch, so a link made from the
             # polling id finds the folder after a restart.
             run_id=resolve_artifact_id(polling_run_id),
@@ -397,6 +388,13 @@ def _get_task_or_404(run_id: str) -> dict[str, Any]:
     )
 
 
+def _share_of_capital(pnl: dict[str, float], capital: float) -> dict[str, float]:
+    """Return the P&L of each asset as a fraction of the capital of one asset."""
+    if capital <= 0:
+        return {}
+    return {asset: float(value) / capital for asset, value in pnl.items()}
+
+
 def _summary_from_disk(run_id: str) -> PortfolioSummaryResponse | None:
     """Build PortfolioSummaryResponse from portfolio_summary.json if present."""
     run_dir = _artifact_dir(run_id)
@@ -444,6 +442,9 @@ def _summary_from_disk(run_id: str) -> PortfolioSummaryResponse | None:
         initial_capital_total=capital,
         portfolio_metrics=metrics,
         absolute_pnl_by_asset={k: float(v) for k, v in abs_pnl.items()},
+        pnl_pct_by_asset=_share_of_capital(
+            abs_pnl, float(summary.get("initial_capital_per_asset") or 0.0)
+        ),
         asset_contributions=(
             {k: float(v) for k, v in contributions.items()}
             if isinstance(contributions, dict)
@@ -521,6 +522,9 @@ def get_portfolio_summary(run_id: str) -> PortfolioSummaryResponse:
             for k, v in port_report.portfolio_metrics.items()
         },
         absolute_pnl_by_asset=port_report.absolute_pnl_by_asset,
+        pnl_pct_by_asset=_share_of_capital(
+            port_report.absolute_pnl_by_asset, port_report.initial_capital_per_asset
+        ),
         asset_contributions=asset_contributions,
         per_asset_headlines=headlines,
         **as_json_fields(port_report),
@@ -676,10 +680,22 @@ def _equity_from_disk(run_id: str) -> PortfolioEquityResponse | None:
 
     equity_series = _pd.read_parquet(equity_path, engine="pyarrow")["equity"]
     pnl_series = _pd.read_parquet(pnl_path, engine="pyarrow")["pnl"]
+    return _equity_response(run_id, equity_series, pnl_series)
+
+
+def _equity_response(
+    run_id: str, equity: pd.Series, pnl: pd.Series
+) -> PortfolioEquityResponse:
+    """Serialize the equity, the P&L and the drawdown of a portfolio."""
+    from src.performance.rolling import drawdown_series  # noqa: PLC0415
+
     return PortfolioEquityResponse(
         run_id=run_id,
-        portfolio_equity=series_to_columnar(equity_series, col_name="value"),
-        portfolio_pnl=series_to_columnar(pnl_series, col_name="value"),
+        portfolio_equity=series_to_columnar(equity, col_name="value"),
+        portfolio_pnl=series_to_columnar(pnl, col_name="value"),
+        portfolio_drawdown=series_to_columnar(
+            drawdown_series(equity), col_name="value"
+        ),
     )
 
 
@@ -809,18 +825,16 @@ def get_portfolio_equity(run_id: str) -> PortfolioEquityResponse:
             status=404,
         )
 
-    return PortfolioEquityResponse(
-        run_id=run_id,
-        portfolio_equity=series_to_columnar(
-            multi.portfolio_equity_curve, col_name="value"
-        ),
-        portfolio_pnl=series_to_columnar(multi.portfolio_pnl_series, col_name="value"),
+    return _equity_response(
+        run_id, multi.portfolio_equity_curve, multi.portfolio_pnl_series
     )
 
 
 @router.get("/{run_id}/assets", response_model=PortfolioAssetsResponse)
 async def get_portfolio_assets(run_id: str) -> PortfolioAssetsResponse:
     """Return per-asset performance metrics for a completed portfolio run.
+
+    n_trades comes from the run record of each asset and is null without one.
 
     Reads from portfolio_summary.json (written by save_portfolio_summary).
     The per_asset_metrics field is populated since the fix to
@@ -854,12 +868,28 @@ async def get_portfolio_assets(run_id: str) -> PortfolioAssetsResponse:
             },
         )
 
+    asset_run_ids: dict[str, str | None] = summary.get("asset_run_ids", {})
     return PortfolioAssetsResponse(
         run_id=artifact_run_id,
         assets=summary["assets"],
-        asset_metrics=per_asset_metrics,
-        asset_run_ids=summary.get("asset_run_ids", {}),
+        asset_metrics={
+            asset: {**metrics, "n_trades": _trade_count(asset_run_ids.get(asset))}
+            for asset, metrics in per_asset_metrics.items()
+        },
+        asset_run_ids=asset_run_ids,
     )
+
+
+def _trade_count(asset_run_id: str | None) -> int | None:
+    """Read the number of trades of one asset from its own run record."""
+    if asset_run_id is None:
+        return None
+    path = RUNS_DIR / asset_run_id / "metrics.json"
+    if not path.exists():
+        return None
+    stored = json.loads(path.read_text(encoding="utf-8"))
+    count = (stored.get("trade_statistics") or {}).get("n_trades")
+    return None if count is None else int(count)
 
 
 @router.delete("/{run_id}", response_model=DeleteResponse)

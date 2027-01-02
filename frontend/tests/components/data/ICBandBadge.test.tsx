@@ -17,4 +17,15 @@ describe('ICBandBadge', () => {
     render(<ICBandBadge ic={null} />)
     expect(screen.getByText(/—/)).toBeInTheDocument()
   })
+
+  // Input: ICs of 0.024 and 0.040 on 4,058 bars, standard error 0.0157. Before, 0.024 was shown as
+  // a weak signal and nothing said that noise gives as much.
+  test('says when an IC is not distinguishable from zero', () => {
+    const { rerender } = render(<ICBandBadge ic={0.024} se={0.0157} />)
+    expect(screen.getByTitle('IC not distinguishable from zero')).toBeInTheDocument()
+    expect(screen.getByText(/\u00b1 0\.016/)).toBeInTheDocument()
+    rerender(<ICBandBadge ic={0.04} se={0.0157} />)
+    expect(screen.queryByTitle(/not distinguishable/)).not.toBeInTheDocument()
+    expect(screen.getByText(/\u00b1 0\.016/)).toBeInTheDocument()
+  })
 })

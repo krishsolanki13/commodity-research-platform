@@ -158,7 +158,6 @@ describe('regimes without a value', () => {
           portfolio_regime_metrics: mockRegimeData().regime_metrics,
           per_asset_metrics: {},
           dominant_regime: dominant,
-          asset_weights: { gold: 1 },
         })
       )
     )

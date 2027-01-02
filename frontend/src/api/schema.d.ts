@@ -44,6 +44,49 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/assets/cumulative-returns": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Cumulative Returns
+         * @description Return of each market since its first price of the period.
+         *
+         *     Every market keeps its own trading days. ?downsample=view thins a series of
+         *     more than 3,000 bars after its returns are computed, for drawing.
+         */
+        get: operations["get_cumulative_returns_api_assets_cumulative_returns_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/assets/{asset}/return-distribution": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Return Distribution
+         * @description Histogram, mean and median of the daily price returns of every bar.
+         */
+        get: operations["get_return_distribution_api_assets__asset__return_distribution_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/assets/{asset}/ohlcv": {
         parameters: {
             query?: never;
@@ -330,6 +373,8 @@ export interface paths {
          * Get Portfolio Assets
          * @description Return per-asset performance metrics for a completed portfolio run.
          *
+         *     n_trades comes from the run record of each asset and is null without one.
+         *
          *     Reads from portfolio_summary.json (written by save_portfolio_summary).
          *     The per_asset_metrics field is populated since the fix to
          *     save_portfolio_summary() — runs completed before this fix will return
@@ -417,7 +462,11 @@ export interface paths {
         };
         /**
          * Get Run Series
-         * @description Return one time series artifact (equity_curve, pnl, positions).
+         * @description Return one series of a run.
+         *
+         *     equity_curve, pnl and positions are stored. rolling_sharpe_63 and
+         *     rolling_drawdown are computed from them on every bar; the drawdown is the one
+         *     from the highest equity so far, not of a window.
          */
         get: operations["get_run_series_api_runs__run_id__series__name__get"];
         put?: never;
@@ -438,6 +487,9 @@ export interface paths {
         /**
          * Get Run Trades
          * @description Paginated trade log for a run.
+         *
+         *     stats covers every trade that passes the filters, whatever the page. Without
+         *     a filter it equals the trade metrics of the run.
          */
         get: operations["get_run_trades_api_runs__run_id__trades_get"];
         put?: never;
@@ -633,6 +685,8 @@ export interface paths {
          *       strategy: Strategy name (e.g. 'ema_crossover')
          *       params:   JSON-encoded parameter dict
          *       window:   Rolling window in bars (default 63, min 10, max 252)
+         *       from_date, to_date: period of the prices the signal is built on, as in an
+         *                 evaluation of that period; absent = the whole history
          *
          *     Returns RollingICResponse with ColumnarSeries (epoch-ms index,
          *     rolling_ic column). Null for first window-1 bars.
@@ -656,7 +710,7 @@ export interface paths {
         };
         /**
          * Get Data Status
-         * @description Per-asset ingestion status: bar count, date range, health.
+         * @description Per-asset data status from the quality report of each price file.
          */
         get: operations["get_data_status_api_system_data_status_get"];
         put?: never;
@@ -701,10 +755,10 @@ export interface paths {
         };
         /**
          * Get Data Qc
-         * @description On-demand data quality assessment for one asset's OHLCV history.
+         * @description Data quality of one asset's OHLCV history.
          *
-         *     Loads the processed Parquet for the asset, runs QC checks, and
-         *     returns a QCReport. Computation is fast (< 100ms for 4,150 bars).
+         *     The report is made from the processed price file and kept until that file
+         *     changes. Every other screen that shows the health of a market reads it too.
          */
         get: operations["get_data_qc_api_system_data_qc_get"];
         put?: never;
@@ -806,7 +860,10 @@ export interface paths {
         put?: never;
         /**
          * Trigger Ingest
-         * @description Trigger DataLoader.load() to refresh processed Parquet from raw CSV.
+         * @description Read the processed price file of each target again. Nothing is downloaded.
+         *
+         *     A missing file is made from the raw CSV. New prices come from
+         *     scripts/acquire_data.py.
          */
         post: operations["trigger_ingest_api_system_ingest_post"];
         delete?: never;
@@ -939,6 +996,9 @@ export interface paths {
         /**
          * Launch Validation
          * @description Launch a walk-forward validation run asynchronously.
+         *
+         *     With run_id the validation trades as that run did, and with explicit sizing,
+         *     costs or capital as the request says. The report states what it used.
          *
          *     Returns immediately with validation_run_id and status='queued'.
          *     Poll GET /api/validation/{id}/status to detect completion.
@@ -1238,7 +1298,6 @@ export interface components {
             /** Run Id */
             run_id: string;
             equity_normalized: components["schemas"]["ColumnarSeries"];
-            rolling_sharpe_63: components["schemas"]["ColumnarSeries"];
         };
         /**
          * AltDataCoverage
@@ -1360,6 +1419,10 @@ export interface components {
             data_health: "ok" | "warn" | "crit" | "missing";
             /** Flagged Anomalies */
             flagged_anomalies: number;
+            /** Return 1Y */
+            return_1y: number | null;
+            /** Closes 20D */
+            closes_20d: (number | null)[];
         };
         /** BacktestLaunchRequest */
         BacktestLaunchRequest: {
@@ -1502,6 +1565,10 @@ export interface components {
             metrics: {
                 [key: string]: number | null;
             };
+            /** Metrics Vs First */
+            metrics_vs_first: {
+                [key: string]: number | null;
+            };
             /** From Date */
             from_date: string;
             /** To Date */
@@ -1569,6 +1636,22 @@ export interface components {
              * @default Correlations are between strategy daily returns (PnL / initial_capital), not commodity price returns. Strategies with frequent flat periods show lower static correlation than underlying prices. Use rolling charts to see structural relationships.
              */
             framing_note: string;
+        };
+        /**
+         * CumulativeReturnsResponse
+         * @description Return of each market since its first price of the period, as a fraction.
+         *
+         *     Every series is on the trading days of its own market, so the dates differ.
+         */
+        CumulativeReturnsResponse: {
+            /** From Date */
+            from_date: string | null;
+            /** To Date */
+            to_date: string | null;
+            /** Series */
+            series: {
+                [key: string]: components["schemas"]["ColumnarSeries"];
+            };
         };
         /** CurveAvailableResponse */
         CurveAvailableResponse: {
@@ -1652,6 +1735,8 @@ export interface components {
             ticker: string;
             /** Close */
             close: number;
+            /** Vs Front */
+            vs_front: number | null;
             /** Days To Delivery */
             days_to_delivery: number;
             /** Data Date */
@@ -1991,9 +2076,14 @@ export interface components {
             run_id: string;
             portfolio_equity: components["schemas"]["ColumnarSeries"];
             portfolio_pnl: components["schemas"]["ColumnarSeries"];
+            portfolio_drawdown: components["schemas"]["ColumnarSeries"];
         };
         /** PortfolioLaunchRequest */
         PortfolioLaunchRequest: {
+            /** From Date */
+            from_date?: string | null;
+            /** To Date */
+            to_date?: string | null;
             /** Strategy */
             strategy: string;
             /** Params */
@@ -2002,10 +2092,6 @@ export interface components {
             };
             /** Assets */
             assets?: string[] | null;
-            /** From Date */
-            from_date?: string | null;
-            /** To Date */
-            to_date?: string | null;
             /**
              * Initial Capital Per Asset
              * @default 1000000
@@ -2038,7 +2124,13 @@ export interface components {
              */
             target_annual_vol: number;
         };
-        /** PortfolioRegimeAttributionResponse */
+        /**
+         * PortfolioRegimeAttributionResponse
+         * @description Regime attribution of a portfolio.
+         *
+         *     The P&L of a regime on a day is the P&L of the assets that are in it on that
+         *     day. n_days counts the portfolio days with at least one such asset.
+         */
         PortfolioRegimeAttributionResponse: {
             /** Portfolio Run Id */
             portfolio_run_id: string;
@@ -2062,17 +2154,17 @@ export interface components {
                 [key: string]: components["schemas"]["RegimeMetricsResponse"];
             };
             /**
+             * Regime Coverage
+             * @default {}
+             */
+            regime_coverage: {
+                [key: string]: number;
+            };
+            /**
              * Dominant Regime
              * @default
              */
             dominant_regime: string;
-            /**
-             * Asset Weights
-             * @default {}
-             */
-            asset_weights: {
-                [key: string]: number;
-            };
             /**
              * Git Sha
              * @default unknown
@@ -2171,6 +2263,10 @@ export interface components {
             absolute_pnl_by_asset: {
                 [key: string]: number;
             };
+            /** Pnl Pct By Asset */
+            pnl_pct_by_asset: {
+                [key: string]: number;
+            };
             /** Asset Contributions */
             asset_contributions: {
                 [key: string]: number;
@@ -2207,8 +2303,9 @@ export interface components {
          * QCReportResponse
          * @description Response for GET /api/system/data/qc.
          *
-         *     On-demand data quality assessment for one asset's OHLCV history.
-         *     Computed from the processed Parquet file at request time.
+         *     Data quality of one asset's OHLCV history, made from the processed price file
+         *     and kept until that file changes. data_health follows one rule on every
+         *     screen: "crit" needs a structural fault, a note never lowers it.
          */
         QCReportResponse: {
             /** Asset */
@@ -2225,15 +2322,38 @@ export interface components {
             zero_volume_days: number;
             /** Ohlc Violations */
             ohlc_violations: number;
+            /**
+             * Duplicate Dates
+             * @default 0
+             */
+            duplicate_dates: number;
+            /**
+             * Close Outside Range
+             * @default 0
+             */
+            close_outside_range: number;
             /** Large Gap Flags */
             large_gap_flags: number;
-            /** Data Health */
-            data_health: string;
+            /**
+             * Flagged Anomalies
+             * @default 0
+             */
+            flagged_anomalies: number;
+            /**
+             * Data Health
+             * @enum {string}
+             */
+            data_health: "ok" | "warn" | "crit" | "missing";
             /**
              * Anomalies
              * @default []
              */
             anomalies: string[];
+            /**
+             * Notes
+             * @default []
+             */
+            notes: string[];
         };
         /**
          * RegimeAttributionJobRequest
@@ -2352,6 +2472,32 @@ export interface components {
             /** Win Rate */
             win_rate?: number | null;
         };
+        /**
+         * ReturnDistributionResponse
+         * @description Histogram of the daily price returns of one market, as fractions.
+         *
+         *     counts[i] returns lie between edges[i] and edges[i + 1]. All bins have one
+         *     width except the first and the last, which reach to the smallest and the
+         *     largest return. The counts add up to n.
+         */
+        ReturnDistributionResponse: {
+            /** Asset */
+            asset: string;
+            /** From Date */
+            from_date: string;
+            /** To Date */
+            to_date: string;
+            /** N */
+            n: number;
+            /** Edges */
+            edges: number[];
+            /** Counts */
+            counts: number[];
+            /** Mean */
+            mean: number | null;
+            /** Median */
+            median: number | null;
+        };
         /** RiskReportResponse */
         RiskReportResponse: {
             /** Run Id */
@@ -2456,8 +2602,8 @@ export interface components {
          *       - index: epoch-ms timestamps
          *       - columns.rolling_ic: IC values in [-1, 1] or null for first window-1 bars
          *
-         *     Consistent with static IC (RawSignal-based). ICRollingChart frontend
-         *     component (F5) consumes this response; wiring deferred to FEP.
+         *     Consistent with the static IC: the signal is built on the prices of the same
+         *     period, and the return definition is the same.
          */
         RollingICResponse: {
             /** Asset */
@@ -2470,6 +2616,12 @@ export interface components {
             };
             /** Window */
             window: number;
+            /** From Date */
+            from_date: string | null;
+            /** To Date */
+            to_date: string | null;
+            /** Ic Se */
+            ic_se: number;
             data: components["schemas"]["ColumnarSeries"];
         };
         /** RunDetailResponse */
@@ -2531,6 +2683,8 @@ export interface components {
             n_trades: number | null;
             /** Ic */
             ic: number | null;
+            /** Ic Se */
+            ic_se: number | null;
             /** Ic Band */
             ic_band: string | null;
             /** Executed At */
@@ -2555,7 +2709,7 @@ export interface components {
              * Name
              * @enum {string}
              */
-            name: "equity_curve" | "pnl" | "positions";
+            name: "equity_curve" | "pnl" | "positions" | "rolling_sharpe_63" | "rolling_drawdown";
             data: components["schemas"]["ColumnarSeries"];
         };
         /** SignalEvaluateRequest */
@@ -2622,6 +2776,10 @@ export interface components {
             /** Icir Rolling Overlapping */
             icir_rolling_overlapping?: number | null;
             window?: components["schemas"]["EvaluationWindowUsed"] | null;
+            /** N Obs */
+            n_obs?: number | null;
+            /** Ic Se */
+            ic_se?: number | null;
         };
         /** SignalGenerateRequest */
         SignalGenerateRequest: {
@@ -2731,6 +2889,8 @@ export interface components {
             computation_date: string;
             /** Runs */
             runs: components["schemas"]["SweepRunSummaryResponse"][];
+            /** Best Run Id */
+            best_run_id?: string | null;
             /**
              * Git Sha
              * @default unknown
@@ -2873,7 +3033,10 @@ export interface components {
             /** Force Closed */
             force_closed: boolean;
         };
-        /** TradeStats */
+        /**
+         * TradeStats
+         * @description Statistics over all trades of the active filter, not of one page.
+         */
         TradeStats: {
             /** N Trades */
             n_trades: number;
@@ -2934,6 +3097,8 @@ export interface components {
             };
             /** Total Runs */
             total_runs: number;
+            /** Prices To */
+            prices_to: string | null;
             /** Last Ingestion */
             last_ingestion: string | null;
         };
@@ -2951,8 +3116,42 @@ export interface components {
             ctx?: Record<string, never>;
         };
         /**
+         * ValidationExecutionResponse
+         * @description What a validation traded with.
+         */
+        ValidationExecutionResponse: {
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "defaults" | "request" | "run";
+            /** Run Id */
+            run_id: string | null;
+            /** Sizing */
+            sizing: {
+                [key: string]: unknown;
+            };
+            /** Sizing Recorded */
+            sizing_recorded: boolean;
+            /** Commission Per Trade */
+            commission_per_trade: number;
+            /** Slippage Ticks */
+            slippage_ticks: number;
+            /** Initial Capital Usd */
+            initial_capital_usd: number;
+            /** First Bar */
+            first_bar: string;
+            /** Last Bar */
+            last_bar: string;
+        };
+        /**
          * ValidationLaunchRequest
          * @description Request body for POST /api/validation/run.
+         *
+         *     With run_id the validation trades as that run did: its sizing, costs, capital
+         *     and period. Asset, strategy and parameters must then be those of the run, and
+         *     the fields below it must be absent. Without run_id each of those fields that
+         *     is absent takes the platform default, over the whole price history.
          */
         ValidationLaunchRequest: {
             /** Asset */
@@ -2983,6 +3182,20 @@ export interface components {
             grid?: {
                 [key: string]: unknown;
             }[] | null;
+            /** Run Id */
+            run_id?: string | null;
+            /** Sizing Method */
+            sizing_method?: ("fixed_notional" | "volatility_scaled") | null;
+            /** Notional Usd */
+            notional_usd?: number | null;
+            /** Target Annual Vol */
+            target_annual_vol?: number | null;
+            /** Commission Per Trade */
+            commission_per_trade?: number | null;
+            /** Slippage Ticks */
+            slippage_ticks?: number | null;
+            /** Initial Capital */
+            initial_capital?: number | null;
         };
         /**
          * ValidationReportResponse
@@ -3100,6 +3313,7 @@ export interface components {
             n_folds_requested?: number | null;
             /** N Folds Valid */
             n_folds_valid?: number | null;
+            execution?: components["schemas"]["ValidationExecutionResponse"] | null;
         };
         /**
          * ValidationStatusResponse
@@ -3233,6 +3447,74 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UniverseResponse"];
+                };
+            };
+        };
+    };
+    get_cumulative_returns_api_assets_cumulative_returns_get: {
+        parameters: {
+            query?: {
+                from_date?: string | null;
+                to_date?: string | null;
+                downsample?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CumulativeReturnsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_return_distribution_api_assets__asset__return_distribution_get: {
+        parameters: {
+            query?: {
+                from_date?: string | null;
+                to_date?: string | null;
+                bins?: number;
+            };
+            header?: never;
+            path: {
+                asset: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReturnDistributionResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -4131,6 +4413,8 @@ export interface operations {
                 strategy: string;
                 params?: string;
                 window?: number;
+                from_date?: string | null;
+                to_date?: string | null;
             };
             header?: never;
             path?: never;

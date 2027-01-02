@@ -328,7 +328,7 @@ def test_win_rate_zero_when_no_trades() -> None:
     scalar = compute_scalar_metrics(result)
 
     assert scalar["win_rate"] == pytest.approx(0.0)
-    assert scalar["profit_factor"] == pytest.approx(0.0)
+    assert scalar["profit_factor"] is None
     assert scalar["avg_trade_duration_bars"] == pytest.approx(0.0)
 
 
@@ -354,8 +354,11 @@ def test_profit_factor_correct() -> None:
 
 
 def test_all_scalar_metrics_finite(config: Config) -> None:
-    """All scalar metrics are finite (no NaN, no inf) for a valid BacktestResult."""
-    # Price rises for 30 bars then falls — creates both winning and losing trades
+    """All scalar metrics are finite (no NaN, no inf) for a valid BacktestResult.
+
+    The price rises for 30 bars and then falls, and the position follows it. Both
+    trades win, so the profit factor is the one metric that is not defined.
+    """
     closes = [100.0 + i for i in range(30)] + [130.0 - i for i in range(30)]
     ohlcv = _make_ohlcv_for_backtest(closes)
     # Long first half, short second half
@@ -368,8 +371,11 @@ def test_all_scalar_metrics_finite(config: Config) -> None:
     engine = PerformanceEngine()
     report = engine.compute(result)
 
+    assert min(trade.net_pnl for trade in result.trades) > 0
+    assert report.scalar_metrics["profit_factor"] is None
     for key, value in report.scalar_metrics.items():
-        assert np.isfinite(value), f"Metric '{key}' is not finite: {value}"
+        if key != "profit_factor":
+            assert np.isfinite(value), f"Metric '{key}' is not finite: {value}"
 
 
 def test_sortino_zero_when_no_negative_returns() -> None:

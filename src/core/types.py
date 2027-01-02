@@ -105,6 +105,10 @@ class SignalEvaluation:
 
     Computed by SignalEvaluator before backtesting. IC analysis is a
     precondition for deciding whether a backtest is warranted. See ADR-007.
+
+    ic_se is the standard error of the IC if the signal had no relation to the
+    next return, 1 / sqrt(n_obs), with n_obs the pairs of signal and return.
+    turnover is the mean daily change of the position the strategy holds.
     """
 
     signal_name: str
@@ -119,6 +123,8 @@ class SignalEvaluation:
     rank_ic: float | None = None
     rank_ic_decay: dict[int, float] | None = None
     icir_rolling_overlapping: float | None = None
+    n_obs: int | None = None
+    ic_se: float | None = None
 
 
 @dataclass
@@ -253,7 +259,7 @@ class PerformanceReport:
 
     run_id: str
     initial_capital_usd: float
-    scalar_metrics: dict[str, float]
+    scalar_metrics: dict[str, Any]  # float; None where a metric is not defined
     rolling_metrics: dict[str, pd.Series]
     trade_statistics: dict[str, Any]
     signal_metrics: dict[str, float]
@@ -1118,6 +1124,8 @@ class ValidationReport:
     oos_series: pd.DataFrame | None = None  # columns: return, equity
     n_folds_requested: int | None = None
     n_folds_valid: int | None = None
+    # Sizing, costs, capital and period (src.validation.basis.ExecutionBasis)
+    execution: dict[str, Any] | None = None
 
 
 @dataclass
@@ -1125,7 +1133,8 @@ class RegimeMetrics:
     """Performance metrics for a strategy conditioned on a single regime.
 
     All float fields are NaN when the regime has insufficient data
-    (< 20 trading days). regime string matches TermStructureRegime str()
+    (< 20 trading days). max_drawdown is the one of the P&L of the days of this
+    regime alone, taken one after another. regime string matches TermStructureRegime str()
     value: 'contango' | 'backwardation' | 'flat'.
     """
 
@@ -1169,8 +1178,11 @@ class RegimeAttributionReport:
 class PortfolioRegimeAttributionReport:
     """Regime-conditional attribution of a portfolio run.
 
-    dominant_regime: coverage key with the largest mean share of days over the
-                    assets, 'insufficient' (no valid chain) included.
+    portfolio_regime_metrics: the P&L of the assets that are in a regime, day by
+                    day; n_days counts the portfolio days with such an asset.
+    regime_coverage: mean share of days of each regime over the assets, and
+                    under 'insufficient' the days without a valid chain.
+    dominant_regime: coverage key with the largest share.
     """
 
     portfolio_run_id: str
@@ -1179,8 +1191,8 @@ class PortfolioRegimeAttributionReport:
     computation_date: datetime.date = field(default_factory=datetime.date.today)
     portfolio_regime_metrics: dict[str, RegimeMetrics] = field(default_factory=dict)
     per_asset_metrics: dict[str, RegimeAttributionReport] = field(default_factory=dict)
+    regime_coverage: dict[str, float] = field(default_factory=dict)
     dominant_regime: str = ""
-    asset_weights: dict[str, float] = field(default_factory=dict)
     git_sha: str = "unknown"
     dirty_flag: bool = False
     package_versions: dict[str, str] = field(default_factory=dict)

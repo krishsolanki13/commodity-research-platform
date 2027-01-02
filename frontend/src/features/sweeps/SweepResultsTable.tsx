@@ -10,6 +10,8 @@ type RunStatus = 'queued' | 'running' | 'complete' | 'failed'
 
 interface SweepResultsTableProps {
   runs: SweepRunSummaryResponse[]
+  /** The completed run with the highest Sharpe ratio. */
+  bestRunId?: string | null
   sortBy: string
   sortDir: 'asc' | 'desc'
   onSort: (col: string) => void
@@ -39,7 +41,13 @@ const SORTABLE_COLS: { key: string; label: string }[] = [
   { key: 'total_return', label: 'RETURN' },
 ]
 
-export function SweepResultsTable({ runs, sortBy, sortDir, onSort }: SweepResultsTableProps) {
+export function SweepResultsTable({
+  runs,
+  bestRunId,
+  sortBy,
+  sortDir,
+  onSort,
+}: SweepResultsTableProps) {
   if (runs.length === 0) {
     return (
       <div className="rounded border border-border-default bg-bg-panel px-4 py-8 text-center">
@@ -47,8 +55,6 @@ export function SweepResultsTable({ runs, sortBy, sortDir, onSort }: SweepResult
       </div>
     )
   }
-
-  const maxSharpe = Math.max(...runs.map((r) => r.sharpe ?? -Infinity))
 
   return (
     <div className="shrink-0 rounded border border-border-default">
@@ -86,7 +92,7 @@ export function SweepResultsTable({ runs, sortBy, sortDir, onSort }: SweepResult
         </thead>
         <tbody className="divide-y divide-border-default">
           {runs.map((run, i) => {
-            const isBest = run.sharpe != null && run.sharpe === maxSharpe
+            const isBest = bestRunId != null && run.run_id === bestRunId
             return (
               <tr key={i} className={isBest ? 'bg-bg-selected' : 'hover:bg-bg-hover'}>
                 <td className="truncate px-3 py-2 font-mono text-xs text-text-secondary">

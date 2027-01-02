@@ -13,10 +13,12 @@ import json
 import logging
 import math
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException
 
+from api.dependencies import get_run_path_or_404
+from api.exceptions import ApiError
 from api.models import (
     ColumnarSeries,
     ParameterStabilityResponse,
@@ -38,6 +40,7 @@ from src.core.provenance import as_json_fields
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
+    from src.validation.basis import ExecutionBasis
     from src.validation.trials import StrategyBounds
 
 logger = logging.getLogger(__name__)
@@ -129,6 +132,78 @@ def _ensure_manifest_hash(manifest: dict) -> str:
     return digest
 
 
+# -- Execution basis ---------------------------------------------------------
+
+
+def _run_record(run_id: str) -> dict[str, Any]:
+    """Read params.json of a run, 404 without it."""
+    path = get_run_path_or_404(run_id) / "params.json"
+    if not path.exists():
+        raise ApiError(
+            code="RUN_NOT_FOUND",
+            message=f"Run '{run_id}' has no parameter record.",
+            status=404,
+        )
+    record: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
+    return record
+
+
+def _check_run_request(request: ValidationLaunchRequest) -> None:
+    """Refuse a request whose run is missing or is a run of something else."""
+    if request.run_id is None:
+        return
+    record = _run_record(request.run_id)
+    stored = {
+        "asset": record.get("asset"),
+        "strategy_name": record.get("strategy_name") or record.get("strategy"),
+        "parameters": record.get("parameters") or {},
+    }
+    other = [name for name, value in stored.items() if getattr(request, name) != value]
+    if other:
+        raise ApiError(
+            code="RUN_MISMATCH",
+            message=f"{', '.join(other)} differ from run '{request.run_id}'.",
+            status=422,
+        )
+
+
+def _execution_basis(request: ValidationLaunchRequest) -> ExecutionBasis:
+    """Return what the validation trades with: a run, the request or defaults."""
+    from src.backtesting.sizing import (  # noqa: PLC0415
+        FixedNotionalSizer,
+        VolatilityScaledSizer,
+    )
+    from src.validation.basis import ExecutionBasis, basis_of_run  # noqa: PLC0415
+
+    if request.run_id is not None:
+        return basis_of_run(request.run_id, _run_record(request.run_id))
+
+    sizer: FixedNotionalSizer | VolatilityScaledSizer | None = None
+    if request.sizing_method == "volatility_scaled":
+        # Without a target the sizer's own default applies, as for a backtest
+        sizer = (
+            VolatilityScaledSizer()
+            if request.target_annual_vol is None
+            else VolatilityScaledSizer(target_annual_vol=request.target_annual_vol)
+        )
+    elif request.notional_usd is not None:
+        sizer = FixedNotionalSizer(notional_usd=request.notional_usd)
+    given = (
+        request.sizing_method,
+        request.notional_usd,
+        request.commission_per_trade,
+        request.slippage_ticks,
+        request.initial_capital,
+    )
+    return ExecutionBasis(
+        sizer=sizer,
+        commission_usd=request.commission_per_trade,
+        slippage_ticks=request.slippage_ticks,
+        initial_capital_usd=request.initial_capital,
+        source="defaults" if all(value is None for value in given) else "request",
+    )
+
+
 # ── Background task ───────────────────────────────────────────────────────────
 
 
@@ -143,6 +218,7 @@ def _run_validation_task(
     _update(validation_run_id, "running")
     try:
         config = Config.load("config/")
+        basis = _execution_basis(request)
         catalog = _trial_catalog()
         registry = TrialRegistry(config, catalog=catalog)
 
@@ -159,6 +235,7 @@ def _run_validation_task(
             mode=request.mode,
             grid=request.grid,
             progress=_progress,
+            basis=basis,
         )
         # The id the caller polls with is the one the report must carry.
         report.validation_run_id = validation_run_id
@@ -276,6 +353,7 @@ def _save_validation_report(report: object, run_dir: Path) -> None:
         "oos_series": None if series is None else df_to_columnar(series).model_dump(),
         "n_folds_requested": report.n_folds_requested,
         "n_folds_valid": report.n_folds_valid,
+        "execution": report.execution,
         **as_json_fields(report),
     }
     (run_dir / "validation_report.json").write_text(
@@ -368,6 +446,7 @@ def _report_to_response(data: dict) -> ValidationReportResponse:
         oos_series=None if series is None else ColumnarSeries(**series),
         n_folds_requested=data.get("n_folds_requested"),
         n_folds_valid=data.get("n_folds_valid"),
+        execution=data.get("execution"),
     )
 
 
@@ -380,6 +459,9 @@ async def launch_validation(
     background_tasks: BackgroundTasks,
 ) -> ValidationStatusResponse:
     """Launch a walk-forward validation run asynchronously.
+
+    With run_id the validation trades as that run did, and with explicit sizing,
+    costs or capital as the request says. The report states what it used.
 
     Returns immediately with validation_run_id and status='queued'.
     Poll GET /api/validation/{id}/status to detect completion.
@@ -394,6 +476,7 @@ async def launch_validation(
         request.grid,
         Config.load("config/").strategies,
     )
+    _check_run_request(request)
 
     validation_run_id = time_stamped_id(
         "validation", request.asset, request.strategy_name

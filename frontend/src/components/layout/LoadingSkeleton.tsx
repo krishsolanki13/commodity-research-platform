@@ -6,13 +6,14 @@ type SkeletonVariant = 'metric-grid' | 'chart' | 'table' | 'form'
 interface LoadingSkeletonProps {
   variant: SkeletonVariant
   rows?: number
-  columns?: 3 | 4 | 6
+  columns?: 3 | 4 | 5 | 6
   className?: string
 }
 
 const gridColsClass: Record<number, string> = {
   3: 'grid-cols-3',
   4: 'grid-cols-4',
+  5: 'grid-cols-5',
   6: 'grid-cols-6',
 }
 

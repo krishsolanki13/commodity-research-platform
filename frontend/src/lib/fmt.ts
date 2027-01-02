@@ -24,8 +24,11 @@ export function price(value: number, asset: string): string {
   }).format(value)
 }
 
-export function percent(value: number, { showPlus = true }: { showPlus?: boolean } = {}): string {
-  const pct = Math.abs(value * 100).toFixed(2)
+export function percent(
+  value: number,
+  { showPlus = true, decimals = 2 }: { showPlus?: boolean; decimals?: number } = {}
+): string {
+  const pct = Math.abs(value * 100).toFixed(decimals)
   if (value < 0) return `${MINUS}${pct}%`
   if (value > 0 && showPlus) return `+${pct}%`
   return `${pct}%`
@@ -97,6 +100,11 @@ export const fmtDate = (ms: number): string => {
   return new Date(n).toISOString().slice(0, 10)
 }
 
+/** An ISO time as a date and a minute in UTC, e.g. "2026-12-03 22:15 UTC". */
+export function utcMinute(value: string): string {
+  return `${new Date(value).toISOString().slice(0, 16).replace('T', ' ')} UTC`
+}
+
 export function tradeBars(bars: number): string {
   return `${Math.round(bars)} bars`
 }
@@ -110,5 +118,6 @@ export const fmt = {
   ic,
   drawdown,
   isoDate,
+  utcMinute,
   tradeBars,
 }

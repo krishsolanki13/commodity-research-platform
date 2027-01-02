@@ -78,7 +78,9 @@ export function CurveKPIRow({ snapshot, loading }: CurveKPIRowProps) {
     snapshot?.roll_yield_annualized != null ? `${pct(snapshot.roll_yield_annualized, 2)}/yr` : '—'
 
   const basisVal =
-    snapshot?.basis != null ? `${dec(snapshot.basis, 2)} (${pct(snapshot.basis_pct ?? 0, 2)})` : '—'
+    snapshot?.basis != null
+      ? `${dec(snapshot.basis, 2)} (${snapshot.basis_pct != null ? pct(snapshot.basis_pct, 2) : '\u2014'})`
+      : '\u2014'
 
   return (
     <div className="bg-bg-surface flex flex-wrap gap-8 rounded-lg border border-border-strong px-6 py-4">
@@ -92,7 +94,10 @@ export function CurveKPIRow({ snapshot, loading }: CurveKPIRowProps) {
         </span>
       </KpiCell>
 
-      <KpiCell label="Slope %/yr" hint="Annualized term structure slope">
+      <KpiCell
+        label="Slope %/yr"
+        hint="Price of the last contract against the first one, a year, over the days between their deliveries"
+      >
         <span className={TONE_CLASSES[slopeTone]}>{slopeVal}</span>
       </KpiCell>
 

@@ -37,8 +37,9 @@ function CorrelationHeatmapInner({
     const data: [number, number, number][] = []
     assets.forEach((assetRow, ri) => {
       assets.forEach((assetCol, ci) => {
-        const val = correlationMatrix[assetRow]?.[assetCol] ?? 0
-        data.push([ci, ri, parseFloat(val.toFixed(3))])
+        const val = correlationMatrix[assetRow]?.[assetCol]
+        // A pair without a value stays empty instead of showing a correlation of 0
+        if (val != null) data.push([ci, ri, parseFloat(val.toFixed(3))])
       })
     })
 

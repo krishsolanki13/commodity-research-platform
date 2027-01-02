@@ -5,12 +5,11 @@ import type { components } from '@/api/schema'
 
 type CompareResponse = components['schemas']['CompareResponse']
 
+/** The order of the ids counts: the differences are to the first run. */
 export function useRunCompare(ids: string[]) {
-  const sortedIds = [...ids].sort()
-
   return useQuery({
-    queryKey: qk.runCompare(sortedIds),
-    queryFn: () => client.post<CompareResponse>('/api/runs/compare', { ids: sortedIds }),
+    queryKey: qk.runCompare(ids),
+    queryFn: () => client.post<CompareResponse>('/api/runs/compare', { ids }),
     staleTime: Infinity,
     gcTime: 60 * 60 * 1000,
     enabled: ids.length >= 2,

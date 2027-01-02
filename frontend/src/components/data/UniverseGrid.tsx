@@ -1,6 +1,7 @@
 import { LoadingSkeleton } from '@/components/layout/LoadingSkeleton'
 import { Sparkline } from '@/components/charts/Sparkline'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/ui/tooltip'
+import { DATA_HEALTH, type DataHealth } from '@/lib/data-health'
 import { fmt } from '@/lib/fmt'
 import { tone } from '@/lib/tone'
 import { cn } from '@/lib/cn'
@@ -18,7 +19,7 @@ export interface AssetRow {
   realizedVol63d: number | null
   avgVolume20d: number | null
   barCount: number
-  dataHealth: 'ok' | 'warn' | 'crit' | 'missing'
+  dataHealth: DataHealth
   flaggedAnomalies: number
   sparklineValues: (number | null)[]
 }
@@ -31,11 +32,11 @@ interface UniverseGridProps {
   className?: string
 }
 
-const healthColorMap: Record<AssetRow['dataHealth'], string> = {
-  ok: 'var(--ok-500)',
-  warn: 'var(--warn-500)',
-  crit: 'var(--crit-500)',
-  missing: 'var(--text-disabled)',
+/** The severity of the quality report and the number of bars it flags. */
+function healthText(health: AssetRow['dataHealth'], flags: number): string {
+  if (health === 'missing') return 'Critical: no price file'
+  const count = flags === 0 ? 'no flagged bars' : `${flags} flagged bar${flags !== 1 ? 's' : ''}`
+  return `${DATA_HEALTH[health].label}: ${count}`
 }
 
 const HEADERS = [
@@ -47,7 +48,7 @@ const HEADERS = [
   { label: 'VOL 63D', align: 'right' },
   { label: '20D', align: 'center' },
   { label: 'HEALTH', align: 'center' },
-  { label: 'UPDATED', align: 'left' },
+  { label: 'PRICES TO', align: 'left' },
 ] as const
 
 export function UniverseGrid({
@@ -90,7 +91,7 @@ export function UniverseGrid({
               {rows.length === 0 ? (
                 <tr>
                   <td colSpan={9} className="py-12 text-center text-sm text-text-secondary">
-                    No market data: Ingest the universe to begin.
+                    No market data: load price files to begin.
                   </td>
                 </tr>
               ) : (
@@ -184,20 +185,16 @@ export function UniverseGrid({
                       {(() => {
                         const health = row.dataHealth
                         const flags = row.flaggedAnomalies
-                        const label =
-                          health === 'ok'
-                            ? 'No anomalies'
-                            : health === 'missing'
-                              ? 'Not ingested'
-                              : `${flags} flag${flags !== 1 ? 's' : ''}`
+                        const label = healthText(health, flags)
                         return (
                           <Tooltip>
                             <TooltipTrigger asChild>
-                              <span role="img"
+                              <span
+                                role="img"
                                 aria-label={label}
                                 className="inline-block h-2 w-2 rounded-full"
                                 style={{
-                                  backgroundColor: healthColorMap[health],
+                                  backgroundColor: DATA_HEALTH[health].color,
                                 }}
                               />
                             </TooltipTrigger>
@@ -207,7 +204,7 @@ export function UniverseGrid({
                       })()}
                     </td>
 
-                    {/* UPDATED */}
+                    {/* PRICES TO */}
                     <td className="py-2.5 px-3">
                       {row.lastDate ? (
                         <span

@@ -306,10 +306,51 @@ describe('ValidationReportView', () => {
   })
 })
 
+describe('what a report says it traded with', () => {
+  const execution: NonNullable<ValidationReportResponse['execution']> = {
+    source: 'run',
+    run_id: 'run-1',
+    sizing: { sizer: 'volatility_scaled', target_annual_vol: 0.1, method: 'point_in_time' },
+    sizing_recorded: true,
+    commission_per_trade: 7.5,
+    slippage_ticks: 2,
+    initial_capital_usd: 5_000_000,
+    first_bar: '2012-01-03',
+    last_bar: '2026-12-03',
+  }
+
+  it('states sizing, costs, capital and period', () => {
+    render(<ValidationReportView report={optimisedReport({ execution })} />, { wrapper: Wrapper })
+    expect(screen.getByText('Traded as the run was, 2012-01-03 to 2026-12-03')).toBeInTheDocument()
+    expect(screen.getByText(/^Sizing: scaled by volatility, target 10/)).toBeInTheDocument()
+    expect(
+      screen.getByText(
+        'Costs: $7.50 commission and 2 ticks of slippage a trade. Capital: $5,000,000'
+      )
+    ).toBeInTheDocument()
+  })
+
+  it('says that a run did not record its sizing', () => {
+    const unrecorded = { ...execution, sizing_recorded: false }
+    render(<ValidationReportView report={optimisedReport({ execution: unrecorded })} />, {
+      wrapper: Wrapper,
+    })
+    expect(screen.getByText(/did not record its sizing/)).toBeInTheDocument()
+  })
+
+  it('does not guess for a report from before the record', () => {
+    render(<ValidationReportView report={optimisedReport({ execution: null })} />, {
+      wrapper: Wrapper,
+    })
+    expect(screen.getByText('Sizing and costs: not recorded for this run')).toBeInTheDocument()
+  })
+})
+
 describe('RunValidationTab', () => {
   function openTab() {
     render(
       <RunValidationTab
+        runId="run-1"
         asset="gold"
         strategyName="ema_crossover"
         parameters={{ fast_period: 50, slow_period: 200 }}
@@ -352,5 +393,18 @@ describe('RunValidationTab', () => {
     await user.click(screen.getByRole('button', { name: 'Launch Time-Stability Check' }))
     await waitFor(() => expect(sent).toHaveLength(1))
     expect(sent[0]).toMatchObject({ mode: 'fixed', grid: null })
+  })
+
+  // Input: the tab of run-1. Before, the request named no run, and the server validated another
+  // one: fixed notional, default costs and 1,000,000 of capital.
+  it('asks for a validation of this run and names no sizing of its own', async () => {
+    const user = userEvent.setup()
+    const sent = serveValidation({ status: 'running' })
+    openTab()
+    await user.click(screen.getByRole('button', { name: 'Launch Walk-Forward Validation' }))
+    await waitFor(() => expect(sent).toHaveLength(1))
+    expect(sent[0].run_id).toBe('run-1')
+    expect(sent[0]).not.toHaveProperty('sizing_method')
+    expect(sent[0]).not.toHaveProperty('commission_per_trade')
   })
 })

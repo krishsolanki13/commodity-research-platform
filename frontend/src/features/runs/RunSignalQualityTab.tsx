@@ -5,6 +5,7 @@ import { useRunDetail, useRollingIC } from '@/api/hooks'
 import { ICDecayChart } from '@/components/charts/ICDecayChart'
 import { ICRollingChart } from '@/components/charts/ICRollingChart'
 import { BlockIcirStat } from '@/components/data/BlockIcirStat'
+import { IcStat } from '@/components/data/IcStat'
 import { MetricStat } from '@/components/data/MetricStat'
 import { ErrorState } from '@/components/layout/ErrorState'
 import { LoadingSkeleton } from '@/components/layout/LoadingSkeleton'
@@ -31,7 +32,7 @@ export function RunSignalQualityTab({ runId }: RunSignalQualityTabProps) {
     run?.asset ?? null,
     run?.strategy ?? null,
     strategyParams,
-    63
+    run?.signal_evaluation?.window ?? null
   )
 
   if (runQuery.isLoading) {
@@ -81,7 +82,7 @@ export function RunSignalQualityTab({ runId }: RunSignalQualityTabProps) {
     <div className="flex flex-col gap-6">
       <div className="grid w-full grid-cols-4 gap-4">
         <div className="gap-0.5 flex flex-col">
-          <MetricStat label="IC" value={evaluation.ic} format="ic" tone="auto" />
+          <IcStat evaluation={evaluation} />
           {icBand && <span className="pl-0 font-mono text-xs text-text-secondary">{icBand}</span>}
         </div>
         <MetricStat
@@ -103,9 +104,15 @@ export function RunSignalQualityTab({ runId }: RunSignalQualityTabProps) {
       <ICRollingChart
         ic={icSeries}
         window={rollingIcData?.window ?? 63}
+        standardError={rollingIcData?.ic_se}
         title="Rolling IC"
         height={250}
-        loading={rollingIcLoading || !rollingIcData}
+        loading={rollingIcLoading}
+        empty={
+          evaluation.window
+            ? undefined
+            : { message: 'The period of this evaluation is not recorded.' }
+        }
       />
     </div>
   )

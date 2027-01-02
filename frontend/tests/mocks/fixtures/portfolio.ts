@@ -44,6 +44,14 @@ export const portfolioSummaryFixture = {
     brent: 8900,
     natural_gas: -16900,
   },
+  pnl_pct_by_asset: {
+    gold: 0.0425,
+    silver: -0.0082,
+    copper: 0.0121,
+    wti: -0.0034,
+    brent: 0.0089,
+    natural_gas: -0.0169,
+  },
   asset_contributions: {
     gold: 0.028,
     silver: -0.005,

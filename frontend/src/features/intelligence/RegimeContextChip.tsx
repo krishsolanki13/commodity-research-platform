@@ -33,8 +33,11 @@ export function RegimeContextChip({ asset, compact = false }: RegimeContextChipP
             {percent(data.annualized_slope_pct)}/yr
           </span>
         )}
-      {/* The latest valid curve, which can be older than the prices beside it */}
-      {!compact && <span className="font-mono text-text-secondary">on {data.date}</span>}
+      {/* The latest valid curve, which can be older than the prices beside it. Two contracts, so
+          the slope differs from the one of a longer curve on the other screens */}
+      {!compact && (
+        <span className="font-mono text-text-secondary">first two contracts, on {data.date}</span>
+      )}
     </div>
   )
 }

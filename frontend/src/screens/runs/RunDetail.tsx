@@ -171,6 +171,7 @@ export default function RunDetail() {
                   content: (
                     <Suspense fallback={<LoadingSkeleton variant="form" />}>
                       <RunValidationTab
+                        runId={run?.run_id ?? null}
                         asset={run?.asset ?? null}
                         strategyName={run?.strategy ?? null}
                         parameters={

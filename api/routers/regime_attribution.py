@@ -147,7 +147,7 @@ def _save_portfolio_regime_result(job_id: str, report: object) -> None:
             for asset, r in report.per_asset_metrics.items()
         },
         "dominant_regime": report.dominant_regime,
-        "asset_weights": report.asset_weights,
+        "regime_coverage": report.regime_coverage,
         **as_json_fields(report),
     }
     (job_dir / "result.json").write_text(json.dumps(data, indent=2), encoding="utf-8")
@@ -383,7 +383,7 @@ async def get_portfolio_regime_result(
             computation_date=data.get("computation_date", ""),
             portfolio_regime_metrics=regime_metrics,
             dominant_regime=data.get("dominant_regime", ""),
-            asset_weights=data.get("asset_weights", {}),
+            regime_coverage=data.get("regime_coverage", {}),
             git_sha=data.get("git_sha", "unknown"),
             dirty_flag=bool(data.get("dirty_flag", False)),
             package_versions=data.get("package_versions") or {},

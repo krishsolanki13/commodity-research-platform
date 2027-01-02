@@ -1,9 +1,14 @@
 import { http, HttpResponse } from 'msw'
 import { universeFixture } from '../fixtures/universe'
 import { goldOhlcvFixture } from '../fixtures/gold-ohlcv'
+import { returnDistributionFixture } from '../fixtures/returns'
 
 export const assetHandlers = [
   http.get('http://localhost:8000/api/assets', () => HttpResponse.json(universeFixture)),
+
+  http.get('http://localhost:8000/api/assets/:asset/return-distribution', ({ params }) =>
+    HttpResponse.json({ ...returnDistributionFixture, asset: params.asset as string })
+  ),
 
   // Specific routes before generic :asset handler — MSW matches in registration order
   http.get('http://localhost:8000/api/assets/gold/ohlcv', () =>

@@ -1,6 +1,6 @@
 /**
  * RunOverviewTab — primary/secondary metrics, equity curve, rolling performance.
- * All series computed client-side from hook data. No direct API calls.
+ * Every figure and series comes from the server; nothing is computed here.
  */
 import { useRunDetail, useRunSeries } from '@/api/hooks'
 import { EquityCurveChart } from '@/components/charts/EquityCurveChart'
@@ -15,15 +15,6 @@ type ColumnarSeries = components['schemas']['ColumnarSeries']
 
 const EMPTY_SERIES: ColumnarSeries = { index: [], columns: { value: [] } }
 
-function rollingDrawdownFromEquity(equity: (number | null)[]): (number | null)[] {
-  let peak = -Infinity
-  return equity.map((v) => {
-    if (v === null) return null
-    if (v > peak) peak = v
-    return peak > 0 ? (v - peak) / peak : 0
-  })
-}
-
 interface RunOverviewTabProps {
   runId: string
 }
@@ -31,20 +22,10 @@ interface RunOverviewTabProps {
 export function RunOverviewTab({ runId }: RunOverviewTabProps) {
   const runQuery = useRunDetail(runId)
   const equityQuery = useRunSeries(runId, 'equity_curve')
-  const pnlQuery = useRunSeries(runId, 'pnl')
+  const drawdownQuery = useRunSeries(runId, 'rolling_drawdown')
+  const sharpeQuery = useRunSeries(runId, 'rolling_sharpe_63')
 
   const metrics = runQuery.data?.metrics
-  const equityValues = equityQuery.data?.data.columns.value ?? []
-  const equityIndex = equityQuery.data?.data.index ?? []
-  const drawdownValues = rollingDrawdownFromEquity(equityValues)
-
-  const drawdownSeries: ColumnarSeries = {
-    index: equityIndex,
-    columns: { value: drawdownValues },
-  }
-
-  const equitySeries = equityQuery.data?.data ?? EMPTY_SERIES
-  const pnlSeries = pnlQuery.data?.data ?? EMPTY_SERIES
 
   return (
     <div className="flex flex-col gap-6">
@@ -83,9 +64,9 @@ export function RunOverviewTab({ runId }: RunOverviewTabProps) {
         <LoadingSkeleton variant="chart" />
       ) : (
         <EquityCurveChart
-          equity={equitySeries}
-          drawdown={equityQuery.data ? drawdownSeries : undefined}
-          baseline={runQuery.data?.metrics['initial_capital'] ?? 1_000_000}
+          equity={equityQuery.data?.data ?? EMPTY_SERIES}
+          drawdown={drawdownQuery.data?.data}
+          baseline={metrics?.['initial_capital'] ?? undefined}
           height={380}
           title="Equity Curve + Drawdown"
           syncGroup="run-detail"
@@ -107,6 +88,7 @@ export function RunOverviewTab({ runId }: RunOverviewTabProps) {
               value: metrics?.['profit_factor'],
               format: 'ratio',
               tone: 'neutral',
+              hint: 'Not defined without a losing trade',
             },
             {
               label: 'AVG TRADE',
@@ -144,16 +126,15 @@ export function RunOverviewTab({ runId }: RunOverviewTabProps) {
       )}
 
       {/* Section 4 — Rolling performance */}
-      {pnlQuery.isLoading || equityQuery.isLoading ? (
+      {sharpeQuery.isLoading || drawdownQuery.isLoading ? (
         <LoadingSkeleton variant="chart" />
       ) : (
         <RollingMetricChart
-          pnl={pnlSeries}
-          equity={equitySeries}
-          window={63}
-          title="Rolling Performance (63-day)"
+          sharpe={sharpeQuery.data?.data ?? EMPTY_SERIES}
+          drawdown={drawdownQuery.data?.data ?? EMPTY_SERIES}
+          title="Sharpe over 63 days and Drawdown"
           height={250}
-          loading={pnlQuery.isLoading || equityQuery.isLoading}
+          error={sharpeQuery.error ?? drawdownQuery.error}
         />
       )}
     </div>

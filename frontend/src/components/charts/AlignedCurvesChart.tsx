@@ -7,6 +7,8 @@
  *
  * CRITICAL: connectNulls: false on ALL series — gaps, never interpolation.
  *
+ * The values are percent since the first shared date: 12.5 stands for +12.5%.
+ *
  * Does NOT: fetch data, compute alignment.
  */
 import { useEffect, useRef } from 'react'
@@ -16,9 +18,15 @@ import { echarts } from '@/lib/echarts-setup'
 import { ChartFrame, useChartFrame } from '@/components/charts/ChartFrame'
 import { useChartTheme, type EChartsTheme } from '@/lib/chart-theme'
 import { cn } from '@/lib/cn'
+import { fmtDate, percent } from '@/lib/fmt'
 import type { components } from '@/api/schema'
 
 type ColumnarSeries = components['schemas']['ColumnarSeries']
+
+/** 12.5 -> "+12.50%": the value is in percent already. */
+function percentPoints(value: number): string {
+  return percent(value / 100)
+}
 
 interface AlignedRunSeriesWithLabel {
   runId: string
@@ -132,7 +140,7 @@ function AlignedCurvesChartInner({
           color: theme.secondaryText,
           fontFamily: theme.monoFont,
           fontSize: 11,
-          formatter: (v: number) => `${v >= 0 ? '+' : ''}${(v * 100).toFixed(2)}%`,
+          formatter: (v: number) => percentPoints(v),
         },
         splitLine: { lineStyle: { color: theme.gridlineColor } },
       },
@@ -160,12 +168,14 @@ function AlignedCurvesChartInner({
             seriesName?: string
             value?: number | (number | string | null)[]
           }>
-          return items
-            .map((p) => {
-              const raw = Array.isArray(p.value) ? (p.value[1] ?? p.value) : p.value
-              return `${p.marker ?? ''}${p.seriesName}: ${Number(raw).toFixed(3)}`
-            })
-            .join('<br/>')
+          const first = items[0]?.value
+          const date = Array.isArray(first) ? fmtDate(Number(first[0])) : ''
+          const lines = items.map((p) => {
+            const raw = Array.isArray(p.value) ? p.value[1] : p.value
+            const shown = raw == null ? '\u2014' : percentPoints(Number(raw))
+            return `${p.marker ?? ''}${p.seriesName}: ${shown}`
+          })
+          return [date, ...lines].join('<br/>')
         },
       },
       dataZoom: [

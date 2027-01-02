@@ -29,15 +29,26 @@ def compute_rolling_metrics(
               rolling_drawdown.
         NaN values appear in the warmup periods of rolling windows.
     """
-    equity = backtest_result.equity_curve
-    pnl = backtest_result.pnl_series
+    return rolling_series(backtest_result.pnl_series, backtest_result.equity_curve)
+
+
+def rolling_series(pnl: pd.Series, equity: pd.Series) -> dict[str, pd.Series]:
+    """Compute the rolling metrics from the two stored series of a run.
+
+    Args:
+        pnl: Daily net P&L.
+        equity: Equity curve on the same dates.
+
+    Returns:
+        The series of compute_rolling_metrics.
+    """
     daily_return = compute_daily_returns(pnl, equity)
 
     return {
         "rolling_sharpe_63": _rolling_sharpe(daily_return, window=63),
         "rolling_sharpe_126": _rolling_sharpe(daily_return, window=126),
         "rolling_vol_63": _rolling_vol(daily_return, window=63),
-        "rolling_drawdown": _rolling_drawdown(equity),
+        "rolling_drawdown": drawdown_series(equity),
     }
 
 
@@ -63,8 +74,8 @@ def _rolling_vol(daily_return: pd.Series, window: int) -> pd.Series:
     return vol.rename(f"rolling_vol_{window}")
 
 
-def _rolling_drawdown(equity: pd.Series) -> pd.Series:
-    """Rolling drawdown from peak at each bar.
+def drawdown_series(equity: pd.Series) -> pd.Series:
+    """Drawdown from the highest equity so far, at each bar.
 
     0.0 when at equity peak. Negative when below peak.
     rolling_drawdown[t] = (equity[t] - cummax(equity)[t]) / cummax(equity)[t]

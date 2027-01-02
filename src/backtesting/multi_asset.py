@@ -43,8 +43,8 @@ class MultiAssetRunner:
         Step 1: Load OHLCV (DataLoader)
         Step 2: Build feature frame (FeaturePipeline)
         Step 3: Generate raw signal (SignalGenerator)
-        Step 4: Evaluate IC (SignalEvaluator) — enforced per ADR-010
-        Step 5: Construct position signal (PositionSignalConstructor)
+        Step 4: Construct position signal (PositionSignalConstructor)
+        Step 5: Evaluate IC (SignalEvaluator), enforced per ADR-010
         Step 6: Run backtest (VectorizedBacktester)
         Step 7: Attach signal evaluation to BacktestResult
 
@@ -88,6 +88,7 @@ class MultiAssetRunner:
         from_date: date | None = None,
         to_date: date | None = None,
         run_id: str | None = None,
+        initial_capital_usd: float = 1_000_000.0,
     ) -> MultiAssetBacktestResult:
         """Run the strategy across all specified assets and aggregate results.
 
@@ -96,7 +97,7 @@ class MultiAssetRunner:
         skipped_assets and the run continues. A ValueError is raised only if
         ALL assets fail.
 
-        IC evaluation (Step 4) is run for each asset per ADR-010. Low IC
+        IC evaluation (Step 5) is run for each asset per ADR-010. Low IC
         (|IC| < 0.02) is logged as a warning but does NOT block the backtest
         — research transparency requires that all results are visible even for
         noisy signals. The signal_evaluation field on each BacktestResult
@@ -115,6 +116,7 @@ class MultiAssetRunner:
             from_date: Inclusive start date for per-asset OHLCV. None = full history.
             to_date: Inclusive end date for per-asset OHLCV. None = full history.
             run_id: Portfolio run identifier. None = generate one.
+            initial_capital_usd: Starting capital of every asset.
 
         Returns:
             MultiAssetBacktestResult with per-asset results and aggregated
@@ -150,6 +152,7 @@ class MultiAssetRunner:
                     sizer=sizer,
                     from_date=from_date,
                     to_date=to_date,
+                    initial_capital_usd=initial_capital_usd,
                 )
                 asset_results[asset] = result
                 n_trades = len(result.trades)
@@ -210,6 +213,7 @@ class MultiAssetRunner:
         sizer: PositionSizer | None,
         from_date: date | None = None,
         to_date: date | None = None,
+        initial_capital_usd: float = 1_000_000.0,
     ) -> BacktestResult:
         """Execute the complete research pipeline for one asset.
 
@@ -245,11 +249,23 @@ class MultiAssetRunner:
         # Step 3: Generate raw signal
         raw_signal = signal_gen.generate(ff)
 
-        # Step 4: Evaluate signal quality (ADR-010 requirement)
+        # Step 4: Construct position signal
+        rule = entry_rule_for(strategy_name, parameters, self._config.strategies)
+        position_signal = PositionSignalConstructor().build(
+            raw_signal,
+            entry=rule.entry_long,
+            exit=rule.exit,
+            entry_short=rule.entry_short,
+        )
+
+        # Step 5: Evaluate signal quality (ADR-010 requirement). The position gives
+        # the turnover under the entry and exit rule of the strategy.
         signal_evaluation = None
         evaluation_error: str | None = None
         try:
-            signal_evaluation = SignalEvaluator(asset).evaluate(raw_signal, ohlcv)
+            signal_evaluation = SignalEvaluator(asset).evaluate(
+                raw_signal, ohlcv, position_signal
+            )
             if (
                 not math.isnan(signal_evaluation.ic)
                 and abs(signal_evaluation.ic) < 0.02
@@ -267,15 +283,6 @@ class MultiAssetRunner:
                 asset,
             )
 
-        # Step 5: Construct position signal
-        rule = entry_rule_for(strategy_name, parameters, self._config.strategies)
-        position_signal = PositionSignalConstructor().build(
-            raw_signal,
-            entry=rule.entry_long,
-            exit=rule.exit,
-            entry_short=rule.entry_short,
-        )
-
         # Step 6: Run backtest
         result = VectorizedBacktester(
             asset=asset,
@@ -283,6 +290,7 @@ class MultiAssetRunner:
             signal_name=signal_gen.name,
             config=self._config,
             parameters=parameters,
+            initial_capital_usd=initial_capital_usd,
             sizer=sizer,
         ).run(position_signal, ohlcv)
 

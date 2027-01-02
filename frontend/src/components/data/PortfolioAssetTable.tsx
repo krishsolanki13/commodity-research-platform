@@ -67,7 +67,7 @@ export function PortfolioAssetTable({
             const maxDrawdown = metrics.max_drawdown
             const totalReturn = metrics.total_return
             const winRate = metrics.win_rate
-            const trades = metrics.avg_trade_duration_bars ?? metrics.turnover
+            const trades = metrics.n_trades
             const runId = assetRunIds?.[asset]
 
             return (

@@ -10,6 +10,7 @@ import { MetricGrid } from '@/components/data/MetricGrid'
 import type { MetricStatProps } from '@/components/data/MetricStat'
 import {
   dsrMethodText,
+  executionLines,
   MODE_LABEL,
   OUT_OF_SAMPLE_SCOPE,
   parameterText,
@@ -208,6 +209,11 @@ export function ValidationReportView({ report }: { report: ValidationReport }) {
       <div className="flex flex-col gap-1">
         <p className="text-sm font-medium text-text-primary">{MODE_LABEL[report.mode]}</p>
         <p className={LINE}>{foldCount(report)}</p>
+        {executionLines(report.execution).map((line) => (
+          <p key={line} className={LINE}>
+            {line}
+          </p>
+        ))}
       </div>
 
       {noTrack ? (

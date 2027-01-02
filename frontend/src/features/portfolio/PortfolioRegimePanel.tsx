@@ -97,12 +97,7 @@ export function PortfolioRegimePanel({ runId, assetRunIds }: PortfolioRegimePane
     if (isPortfolio && portfolioData?.portfolio_regime_metrics) {
       return {
         regime_metrics: portfolioData.portfolio_regime_metrics,
-        regime_coverage: Object.fromEntries(
-          Object.entries(portfolioData.portfolio_regime_metrics).map(([k, v]) => [
-            k,
-            v.coverage ?? 0,
-          ])
-        ),
+        regime_coverage: portfolioData.regime_coverage ?? {},
         total_days_with_regime: 0,
         total_days_in_run: 0,
       }
@@ -214,7 +209,7 @@ export function PortfolioRegimePanel({ runId, assetRunIds }: PortfolioRegimePane
         <div className="flex flex-col items-center gap-3 py-8 text-center">
           <p className="text-sm text-text-secondary">
             {isPortfolio
-              ? 'Portfolio Combined aggregates regime attribution across all assets with P&L-weighted Sharpe. This may take several minutes.'
+              ? 'Every market has its own regime on a day. Portfolio Combined takes, for each regime, the daily P&L of the markets that are in it. This may take several minutes.'
               : 'Regime attribution classifies term structure conditions across the full price history. This computation takes 30–90 seconds per asset.'}
           </p>
           <div className="flex justify-center">
@@ -294,7 +289,7 @@ export function PortfolioRegimePanel({ runId, assetRunIds }: PortfolioRegimePane
             <div className="flex flex-wrap items-center gap-2 text-xs text-text-secondary">
               <span>
                 {portfolioData.n_assets_computed} asset
-                {portfolioData.n_assets_computed === 1 ? '' : 's'} aggregated
+                {portfolioData.n_assets_computed === 1 ? '' : 's'} aggregated. Mean share of days:
               </span>
               {Object.keys(coverage).length > 0 && (
                 <>

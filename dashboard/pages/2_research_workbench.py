@@ -24,6 +24,7 @@ from src.research.oscillators import RSI
 from src.research.pipeline import FeaturePipeline
 from src.signal.breakout import DonchianBreakoutSignal
 from src.signal.evaluation import SignalEvaluator
+from src.signal.parameters import entry_rule_for
 from src.signal.position import PositionSignalConstructor
 from src.signal.reversion import RSIReversionSignal
 from src.signal.trend import EMACrossoverSignal, MomentumSignal
@@ -86,14 +87,6 @@ with st.sidebar:
         default=["EMA(50)", "EMA(200)"],
     )
     selected_signal = st.selectbox("Signal", options=SIGNAL_OPTIONS)
-    signal_threshold = st.number_input(
-        "Discretization threshold",
-        min_value=0.0,
-        max_value=2.0,
-        value=0.0,
-        step=0.05,
-        help="Values within [-threshold, +threshold] produce flat (0) position.",
-    )
 
 # ── Data and feature computation ──────────────────────────────────────────────
 ohlcv = _load_asset(asset)
@@ -112,26 +105,30 @@ display_indicators = [
     indicator_map[s] for s in selected_indicators if s in indicator_map
 ]
 
-# Signal generators and their required pipeline indicators
+# Strategy, its signal generator and the indicators that one needs
 signal_gen_map = {
     "EMA Crossover (50/200)": (
+        "ema_crossover",
         EMACrossoverSignal(fast_period=50, slow_period=200),
         [EMA(50), EMA(200)],
     ),
     "Momentum (20)": (
+        "momentum",
         MomentumSignal(lookback=20, z_score_window=63),
         [Momentum(20)],
     ),
     "RSI Reversion (14)": (
+        "rsi_reversion",
         RSIReversionSignal(period=14),
         [RSI(14)],
     ),
     "Donchian Breakout (20)": (
+        "donchian_breakout",
         DonchianBreakoutSignal(channel_period=20),
         [],  # Reads OHLCV directly
     ),
 }
-signal_gen, required_indicators = signal_gen_map[selected_signal]
+strategy, signal_gen, required_indicators = signal_gen_map[selected_signal]
 
 # Merge display and required indicators without duplicates
 all_columns = {i.column_name for i in display_indicators}
@@ -147,14 +144,19 @@ except KeyError as e:
     st.error(f"Signal generation failed: {e}")
     st.stop()
 
+# The entry and exit rule that every backtest of the strategy uses
+rule = entry_rule_for(strategy, {}, _get_config().strategies)
 position_signal = PositionSignalConstructor().build(
-    raw_signal, threshold=signal_threshold
+    raw_signal,
+    entry=rule.entry_long,
+    exit=rule.exit,
+    entry_short=rule.entry_short,
 )
 
 # ── IC evaluation (ADR-007 Step 4) ───────────────────────────────────────────
 with st.spinner("Computing IC..."):
     try:
-        evaluation = SignalEvaluator(asset).evaluate(raw_signal, ohlcv)
+        evaluation = SignalEvaluator(asset).evaluate(raw_signal, ohlcv, position_signal)
         ic_available = True
     except ValueError:
         evaluation = None
@@ -166,6 +168,11 @@ st.caption(
     "IC interpretation: |IC| < 0.02 = noise · 0.02–0.05 = weak · ≥ 0.05 = meaningful. "
     "Direction matters: positive IC = signal aligned · negative IC = signal inverted. "
     "ICIR ≥ 0.5 indicates consistency across time."
+)
+
+st.caption(
+    f"Position: long above {rule.entry_long:g}, short below {-rule.entry_short:g}, "
+    f"closed at {rule.exit:g} (in units of the raw signal)."
 )
 
 ic_col1, ic_col2, ic_col3, ic_col4 = st.columns(4)

@@ -25,6 +25,7 @@ from src.core.types import (
 )
 from src.performance.metrics import _max_drawdown, _sortino, _total_return
 from src.validation import wfo
+from src.validation.basis import ExecutionBasis
 from src.validation.inference import (
     dsr_result,
     probabilistic_sharpe_ratio,
@@ -35,6 +36,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
 
     from src.core.config import Config
+    from src.core.registry import PositionSizer
+    from src.data.loader import DataLoader
     from src.performance.report import PerformanceEngine
     from src.validation.trials import TrialRegistry
 
@@ -167,6 +170,7 @@ class WalkForwardValidator:
         mode: str = "optimise",
         grid: Sequence[Mapping[str, object]] | None = None,
         progress: Callable[[int, int], None] | None = None,
+        basis: ExecutionBasis | None = None,
     ) -> ValidationReport:
         """Run walk-forward validation and return a complete ValidationReport.
 
@@ -182,6 +186,8 @@ class WalkForwardValidator:
                 Optimise mode only.
             progress: Called with (completed, total) training evaluations.
                 Optimise mode only.
+            basis: Sizing, costs, capital and period to trade with. None = the
+                platform defaults over the whole history.
 
         Returns:
             ValidationReport with fold results and statistical inference.
@@ -191,6 +197,7 @@ class WalkForwardValidator:
         """
         if mode not in MODES:
             raise ValueError(f"mode must be one of {MODES}, got {mode!r}")
+        basis = basis or ExecutionBasis()
         if mode == "optimise":
             return self._validate_optimise(
                 asset,
@@ -200,11 +207,12 @@ class WalkForwardValidator:
                 embargo_bars,
                 grid,
                 progress,
+                basis,
             )
         if grid is not None:
             raise ValueError("grid applies only to mode 'optimise'")
         return self._validate_fixed(
-            asset, strategy_name, parameters, n_splits, embargo_bars
+            asset, strategy_name, parameters, n_splits, embargo_bars, basis
         )
 
     def _validate_fixed(
@@ -214,6 +222,7 @@ class WalkForwardValidator:
         parameters: dict,
         n_splits: int,
         embargo_bars: int,
+        basis: ExecutionBasis,
     ) -> ValidationReport:
         """Evaluate one parameter set on every window."""
         from src.backtesting.engine import VectorizedBacktester  # noqa: PLC0415
@@ -232,21 +241,28 @@ class WalkForwardValidator:
             embargo_bars,
         )
 
-        # Load full OHLCV
-        ohlcv = DataLoader(self._config).load(asset)
+        config = basis.config(self._config)
+        ohlcv = self._prices(DataLoader(config), asset, basis)
+        sizer = basis.trading_sizer(ohlcv)
 
         # Signal generator — only its name is needed here (for fold metadata).
         # No position is constructed in this module.
         _indicators, signal_generator = build_pipeline_components(
             strategy_name=strategy_name,
             parameters=parameters,
-            config=self._config,
+            config=config,
         )
 
         # Full-sample returns AND the position series come from a single
         # trials.backtest_returns call, which runs _positions_for exactly once.
         full_returns, position_signal = trials_mod.backtest_returns(
-            asset, strategy_name, parameters, ohlcv, self._config
+            asset,
+            strategy_name,
+            parameters,
+            ohlcv,
+            config,
+            sizer=sizer,
+            initial_capital=basis.capital,
         )
 
         # Full in-sample performance report (scalar metrics for the headline
@@ -256,8 +272,10 @@ class WalkForwardValidator:
             asset=asset,
             strategy_name=strategy_name,
             signal_name=signal_generator.name,
-            config=self._config,
+            config=config,
             parameters=parameters,
+            initial_capital_usd=basis.capital,
+            sizer=sizer,
         )
         full_result = full_backtester.run(position_signal, ohlcv)
         full_report = PerformanceEngine().compute(full_result)
@@ -284,6 +302,9 @@ class WalkForwardValidator:
                 signal_generator=signal_generator,
                 parameters=parameters,
                 perf_engine=fold_perf_engine,
+                config=config,
+                sizer=sizer,
+                initial_capital=basis.capital,
             )
             folds.append(fold)
             self._logger.debug(
@@ -316,9 +337,11 @@ class WalkForwardValidator:
                 list(read.configs),
                 parameters,
                 ohlcv,
-                self._config,
+                config,
                 invalid=read.invalid,
                 n_runs_raw=read.n_runs_raw,
+                sizer=sizer,
+                initial_capital=basis.capital,
             )
             catalog_checked = getattr(registry, "_catalog", None) is not None
         else:
@@ -359,8 +382,8 @@ class WalkForwardValidator:
                 "end": str(ohlcv.index[-1].date()),
                 "n_bars": len(ohlcv),
             },
-            costs=trials_mod.trial_costs(self._config, asset),
-            sizer=trials_mod.describe_sizer(None, self._config),
+            costs=trials_mod.trial_costs(config, asset),
+            sizer=trials_mod.describe_sizer(basis.sizer, config),
             code_sha=_prov["git_sha"],
             dirty=_prov["dirty_flag"],
             annual_factor=252.0,
@@ -414,7 +437,15 @@ class WalkForwardValidator:
             returns_basis="in_sample",
             n_folds_requested=n_splits,
             n_folds_valid=n_folds_valid,
+            execution=basis.describe(config, ohlcv),
         )
+
+    @staticmethod
+    def _prices(loader: DataLoader, asset: str, basis: ExecutionBasis) -> pd.DataFrame:
+        """Load the prices of the period, without dates for the whole history."""
+        if basis.start is None and basis.end is None:
+            return loader.load(asset)
+        return loader.load(asset, start=basis.start, end=basis.end)
 
     @staticmethod
     def _single_trial_set(
@@ -480,6 +511,9 @@ class WalkForwardValidator:
         signal_generator: object,
         parameters: dict,
         perf_engine: PerformanceEngine,
+        config: Config,
+        sizer: PositionSizer | None,
+        initial_capital: float,
     ) -> WalkForwardFold:
         """Run one walk-forward fold and return per-fold metrics.
 
@@ -517,8 +551,10 @@ class WalkForwardValidator:
                 asset=asset,
                 strategy_name=strategy_name,
                 signal_name=getattr(signal_generator, "name", strategy_name),
-                config=self._config,
+                config=config,
                 parameters=parameters,
+                initial_capital_usd=initial_capital,
+                sizer=sizer,
             )
             result = backtester.run(sig_slice, ohlcv_slice)
             metrics = perf_engine.compute(result).scalar_metrics or {}
@@ -578,15 +614,15 @@ class WalkForwardValidator:
         embargo_bars: int,
         grid: Sequence[Mapping[str, object]] | None,
         progress: Callable[[int, int], None] | None,
+        basis: ExecutionBasis,
     ) -> ValidationReport:
         """Choose parameters per training window and test the stitched track."""
         from src.data.loader import DataLoader  # noqa: PLC0415
         from src.validation import trials as trials_mod  # noqa: PLC0415
 
-        ohlcv = DataLoader(self._config).load(asset)
-        points = wfo.build_grid(
-            strategy_name, parameters, self._config.strategies, grid
-        )
+        config = basis.config(self._config)
+        ohlcv = self._prices(DataLoader(config), asset, basis)
+        points = wfo.build_grid(strategy_name, parameters, config.strategies, grid)
         splits = walk_forward_split(
             dates=ohlcv.index,
             n_splits=n_splits,
@@ -605,10 +641,17 @@ class WalkForwardValidator:
         signal_name = strategy_name
         for point in points:
             signal_name, signals[point.key] = trials_mod.position_signal(
-                asset, strategy_name, point.params, ohlcv, self._config
+                asset, strategy_name, point.params, ohlcv, config
             )
         evaluate = wfo.engine_evaluator(
-            asset, strategy_name, signal_name, parameters, ohlcv, self._config
+            asset,
+            strategy_name,
+            signal_name,
+            parameters,
+            ohlcv,
+            config,
+            sizer=basis.trading_sizer(ohlcv),
+            initial_capital=basis.capital,
         )
         choices = wfo.choose_per_fold(signals, points, splits, evaluate, progress)
         track = wfo.build_track(signals, choices, evaluate)
@@ -634,7 +677,13 @@ class WalkForwardValidator:
 
         # The evaluation is recorded before the deflated Sharpe ratio, so the
         # count it uses includes this one.
-        sha = wfo.grid_sha256(points, n_splits, embargo_bars, wfo.MIN_TRAIN_BARS)
+        sha = wfo.grid_sha256(
+            points,
+            n_splits,
+            embargo_bars,
+            wfo.MIN_TRAIN_BARS,
+            basis.differences(self._config, ohlcv),
+        )
         n_configs = 1
         if self._trial_registry is not None:
             n_configs = wfo.record_grid(
@@ -659,8 +708,8 @@ class WalkForwardValidator:
                 "end": str(ohlcv.index[-1].date()),
                 "n_bars": len(ohlcv),
             },
-            costs=trials_mod.trial_costs(self._config, asset),
-            sizer=trials_mod.describe_sizer(None, self._config),
+            costs=trials_mod.trial_costs(config, asset),
+            sizer=trials_mod.describe_sizer(basis.sizer, config),
             n_splits=n_splits,
             embargo_bars=embargo_bars,
             sha256=sha,
@@ -717,6 +766,7 @@ class WalkForwardValidator:
             oos_series=series,
             n_folds_requested=n_splits,
             n_folds_valid=n_folds_valid,
+            execution=basis.describe(config, ohlcv),
         )
 
     @staticmethod

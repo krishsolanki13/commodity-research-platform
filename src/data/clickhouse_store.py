@@ -94,7 +94,7 @@ class ClickHouseStore(DataStore):
         """
         client = self._get_client()
         result = client.query(
-            f"SELECT count() FROM {self._config.clickhouse_table_ohlcv} "
+            f"SELECT count() FROM {self._config.clickhouse_table_ohlcv} FINAL "
             "WHERE asset = {asset:String}",
             parameters={"asset": asset},
         )
@@ -105,8 +105,9 @@ class ClickHouseStore(DataStore):
     def write(self, df: pd.DataFrame, asset: str) -> Path:
         """Insert or replace OHLCV rows for this asset in ClickHouse.
 
-        Idempotent: ReplacingMergeTree engine deduplicates on (asset, date)
-        on the next compaction. Safe to call multiple times with the same data.
+        Idempotent: the ReplacingMergeTree engine keeps the last row of each
+        (asset, date). It merges rows at a time of its own, so every read of this
+        class uses FINAL and never sees both versions of a row.
 
         Args:
             df: NormalizedOHLCV DataFrame with UTC DatetimeIndex and columns
@@ -164,7 +165,7 @@ class ClickHouseStore(DataStore):
         client = self._get_client()
         result_df = client.query_df(
             f"SELECT date, open, high, low, close, volume, open_interest "
-            f"FROM {self._config.clickhouse_table_ohlcv} "
+            f"FROM {self._config.clickhouse_table_ohlcv} FINAL "
             "WHERE asset = {asset:String} ORDER BY date ASC",
             parameters={"asset": asset},
         )
@@ -190,7 +191,7 @@ class ClickHouseStore(DataStore):
         """
         client = self._get_client()
         result = client.query(
-            f"SELECT DISTINCT asset FROM {self._config.clickhouse_table_ohlcv} "
+            f"SELECT DISTINCT asset FROM {self._config.clickhouse_table_ohlcv} FINAL "
             "ORDER BY asset ASC"
         )
         return [str(row[0]) for row in result.result_rows]

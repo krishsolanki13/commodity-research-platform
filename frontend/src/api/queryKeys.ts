@@ -1,5 +1,9 @@
+import type { components } from '@/api/schema'
+
 export type SortField = 'sharpe' | 'max_drawdown' | 'total_return' | 'cagr' | 'executed_at'
 export type SortOrder = 'asc' | 'desc'
+
+export type RunSeriesName = components['schemas']['SeriesResponse']['name']
 
 export interface RunFilters {
   strategy?: string
@@ -23,6 +27,8 @@ export const qk = {
     ['assets', asset, 'ohlcv', params] as const,
   assetSummary: (asset: string, from?: string, to?: string) =>
     ['assets', asset, 'summary', { from, to }] as const,
+  returnDistribution: (asset: string, from: string, to: string) =>
+    ['assets', asset, 'return-distribution', { from, to }] as const,
 
   indicators: () => ['indicators'] as const,
   strategies: () => ['strategies'] as const,
@@ -42,15 +48,14 @@ export const qk = {
 
   runs: (filters: RunFilters = {}) => ['runs', filters] as const,
   run: (runId: string) => ['runs', runId] as const,
-  runSeries: (runId: string, name: 'equity_curve' | 'pnl' | 'positions') =>
-    ['runs', runId, 'series', name] as const,
+  runSeries: (runId: string, name: RunSeriesName) => ['runs', runId, 'series', name] as const,
   runTrades: (
     runId: string,
     page = 1,
     filters: { direction?: 'long' | 'short'; forceClosed?: boolean } = {}
   ) => ['runs', runId, 'trades', { page, ...filters }] as const,
 
-  runCompare: (ids: string[]) => ['runs', 'compare', [...ids].sort()] as const,
+  runCompare: (ids: string[]) => ['runs', 'compare', ids] as const,
 
   portfolioRuns: () => ['portfolio', 'runs'] as const,
   portfolioStatus: (runId: string) => ['portfolio', runId, 'status'] as const,
@@ -74,8 +79,14 @@ export const qk = {
     status: (id: string) => ['validation', id, 'status'] as const,
     report: (id: string) => ['validation', id, 'report'] as const,
   },
-  rollingIc: (asset: string, strategy: string, params: string, window: number) =>
-    ['rolling-ic', asset, strategy, params, window] as const,
+  rollingIc: (
+    asset: string,
+    strategy: string,
+    params: string,
+    window: number,
+    from: string | null,
+    to: string | null
+  ) => ['rolling-ic', asset, strategy, params, window, { from, to }] as const,
   regimeAttribution: (runId: string, nContracts: number) =>
     ['regime-attribution', runId, nContracts] as const,
   regimeAttributionJob: {

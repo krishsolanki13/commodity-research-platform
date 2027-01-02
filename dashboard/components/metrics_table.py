@@ -83,7 +83,8 @@ def build_metrics_dataframe(
             try:
                 formatted = fmt.format(val)
             except (ValueError, TypeError):
-                formatted = str(round(val, 6))
+                # A metric that is not defined, e.g. a profit factor without a loss
+                formatted = "n/a" if val is None else str(round(val, 6))
             rows.append({"Metric": label, "Value": formatted})
 
     return pd.DataFrame(rows)

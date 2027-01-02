@@ -28,6 +28,20 @@ export function hasBlockIcir(evaluation: SignalEvaluationData): boolean {
   )
 }
 
+export const NOT_DISTINGUISHABLE = 'not distinguishable from zero'
+
+/**
+ * The standard error of an IC in words, and whether the IC lies inside two of them. An evaluation
+ * stored before the standard error was recorded has neither.
+ */
+export function icUncertainty(
+  ic: number | null | undefined,
+  se: number | null | undefined
+): { text: string; nearZero: boolean } | null {
+  if (ic == null || se == null) return null
+  return { text: `\u00b1 ${se.toFixed(3)}`, nearZero: Math.abs(ic) < 2 * se }
+}
+
 /** First and last bar of an evaluation. */
 export function evaluatedPeriod(evaluation: SignalEvaluationData): string {
   return evaluation.window

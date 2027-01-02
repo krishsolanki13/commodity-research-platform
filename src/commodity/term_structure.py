@@ -201,13 +201,15 @@ class TermStructureAnalyzer:
     def contango_slope_annualized(self, curve: FuturesCurve) -> float:
         """Annualized contango/backwardation slope as fraction of front price.
 
-        Normalizes the raw USD/day slope to a percentage of the front price,
-        annualized. This makes term structure comparable across commodities
-        with very different price levels (e.g. Gold at $4,000/oz vs
-        Natural Gas at $2/MMBtu).
+        The relative price difference between the last and the first contract
+        of the curve, divided by the time between their deliveries. The time from
+        today to the first delivery is not part of it. Dividing by the front
+        price makes commodities with different price levels comparable.
 
-        Formula: ((back_price / front_price) - 1) / years_to_back
-        Where years_to_back = back_days_to_delivery / 365
+        Formula: (back_price / front_price - 1) / ((back_days - front_days) / 365)
+
+        With two contracts this is the roll yield with the opposite sign, except
+        for the base price: the roll yield divides by the second contract.
 
         Returns positive for contango, negative for backwardation.
 
@@ -216,8 +218,8 @@ class TermStructureAnalyzer:
 
         Returns:
             Annualized slope as decimal fraction. e.g. 0.025 = +2.5%/year.
-            NaN if: fewer than 2 points, front_price <= 0, back days <= 0,
-            or zero day spread between front and back.
+            NaN if: fewer than 2 points, front_price <= 0, or the back contract
+            does not deliver after the front contract.
         """
         if len(curve.points) < 2:
             return float("nan")
@@ -227,13 +229,11 @@ class TermStructureAnalyzer:
 
         if front.close <= 0:
             return float("nan")
-        if back.days_to_delivery <= 0:
-            return float("nan")
-        if back.days_to_delivery == front.days_to_delivery:
+        days_between = back.days_to_delivery - front.days_to_delivery
+        if days_between <= 0:
             return float("nan")
 
-        years_to_back = back.days_to_delivery / 365.0
-        return (back.close / front.close - 1.0) / years_to_back
+        return (back.close / front.close - 1.0) / (days_between / 365.0)
 
     def roll_yield_annualized(self, curve: FuturesCurve) -> float:
         """Annualized roll return for a long futures position.

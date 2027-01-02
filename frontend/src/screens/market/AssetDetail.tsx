@@ -74,12 +74,7 @@ export default function AssetDetailScreen() {
   return (
     <div className="flex flex-col gap-6 p-6">
       <AssetHeader asset={asset} metadata={metadata} hasContractData={hasContractData} />
-      <AssetMetricsPanel
-        asset={asset}
-        summary={summary ?? null}
-        ohlcv={ohlcv ?? null}
-        loading={summaryLoading}
-      />
+      <AssetMetricsPanel asset={asset} summary={summary ?? null} loading={summaryLoading} />
       {hasFlags && (
         <ValidationRibbon
           flags={flags}

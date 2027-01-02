@@ -6,7 +6,10 @@ import { cn } from '@/lib/cn'
 import type { components } from '@/api/schema'
 
 type TradeRecord = components['schemas']['TradeRecord']
-type TradeStats = components['schemas']['TradeStats']
+/** n_trades is null while the trades of a filter load. */
+export type TradeStats = Omit<components['schemas']['TradeStats'], 'n_trades'> & {
+  n_trades: number | null
+}
 
 interface TradeTableProps {
   runId: string

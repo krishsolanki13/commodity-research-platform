@@ -84,6 +84,7 @@ const PANELS: { name: string; path: string; url: string; screen: ReactElement; b
       url: '/',
       screen: (
         <RunValidationTab
+          runId="run-1"
           asset="gold"
           strategyName="ema_crossover"
           parameters={{ fast_period: 50, slow_period: 200 }}

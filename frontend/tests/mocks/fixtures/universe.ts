@@ -2,6 +2,11 @@ import type { components } from '@/api/schema'
 
 type UniverseResponse = components['schemas']['UniverseResponse']
 
+/** Twenty closes that end at the last price. Each market has a path of its own. */
+function closes20(last: number): number[] {
+  return Array.from({ length: 20 }, (_, i) => last * (1 + (i - 19) * 0.001))
+}
+
 export const universeFixture: UniverseResponse = {
   assets: [
     {
@@ -96,6 +101,8 @@ export const universeFixture: UniverseResponse = {
       bar_count: 4150,
       data_health: 'ok',
       flagged_anomalies: 0,
+      return_1y: -0.1066,
+      closes_20d: closes20(1920.5),
     },
     silver: {
       name: 'silver',
@@ -109,6 +116,8 @@ export const universeFixture: UniverseResponse = {
       bar_count: 4148,
       data_health: 'ok',
       flagged_anomalies: 0,
+      return_1y: -0.2079,
+      closes_20d: closes20(23.45),
     },
     copper: {
       name: 'copper',
@@ -122,6 +131,8 @@ export const universeFixture: UniverseResponse = {
       bar_count: 4147,
       data_health: 'warn',
       flagged_anomalies: 2,
+      return_1y: 0.0885,
+      closes_20d: closes20(4.12),
     },
     wti: {
       name: 'wti',
@@ -135,6 +146,8 @@ export const universeFixture: UniverseResponse = {
       bar_count: 4150,
       data_health: 'ok',
       flagged_anomalies: 0,
+      return_1y: 0.4386,
+      closes_20d: closes20(78.2),
     },
     brent: {
       name: 'brent',
@@ -148,6 +161,8 @@ export const universeFixture: UniverseResponse = {
       bar_count: 4102,
       data_health: 'ok',
       flagged_anomalies: 0,
+      return_1y: 0.4882,
+      closes_20d: closes20(82.15),
     },
     natural_gas: {
       name: 'natural_gas',
@@ -161,8 +176,11 @@ export const universeFixture: UniverseResponse = {
       bar_count: 4145,
       data_health: 'ok',
       flagged_anomalies: 0,
+      return_1y: -0.244,
+      closes_20d: closes20(2.87),
     },
   },
   total_runs: 12,
+  prices_to: '2026-07-06',
   last_ingestion: '2026-07-06T08:00:00Z',
 }

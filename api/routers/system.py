@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 import yaml
 from fastapi import APIRouter, HTTPException, Query
@@ -15,6 +15,7 @@ from api.models import (
     COTDataResponse,
     COTRecordResponse,
     DataFlag,
+    DataHealth,
     DataStatusResponse,
     EIADataResponse,
     EIARecordResponse,
@@ -42,56 +43,34 @@ def _sanitize(obj: Any) -> Any:
 
 @router.get("/data-status", response_model=DataStatusResponse)
 def get_data_status(asset: str | None = Query(None)) -> DataStatusResponse:
-    """Per-asset ingestion status: bar count, date range, health."""
+    """Per-asset data status from the quality report of each price file."""
     from src.core.config import Config
-    from src.data.loader import DataLoader
+    from src.data.acquisition_qc import price_file_written_at, stored_qc
 
     cfg = Config.load()
-    loader = DataLoader(cfg)
-
-    assets_to_check = [asset] if asset else sorted(KNOWN_ASSETS)
     statuses: list[AssetDataStatus] = []
-
-    for name in assets_to_check:
-        try:
-            ohlcv = loader.load(name)
-            bar_count = len(ohlcv)
-            from_date = ohlcv.index[0].date().isoformat() if bar_count else None
-            to_date = ohlcv.index[-1].date().isoformat() if bar_count else None
-            health: Literal["ok", "warn", "crit", "missing"] = (
-                "ok" if bar_count > 0 else "missing"
+    for name in [asset] if asset else sorted(KNOWN_ASSETS):
+        report = stored_qc(name, cfg)
+        written = price_file_written_at(name, cfg)
+        flags = [
+            DataFlag(date=f.date, violation_type=f.violation_type, detail=f.detail)
+            for f in report.flags
+        ]
+        if report.data_health == "missing":
+            reason = "; ".join(report.anomalies)
+            flags = [DataFlag(date="", violation_type="load_error", detail=reason)]
+        statuses.append(
+            AssetDataStatus(
+                name=name,
+                bar_count=report.bar_count,
+                from_date=report.from_date or None,
+                to_date=report.to_date or None,
+                last_ingested=None if written is None else written.isoformat(),
+                flagged_anomalies=report.flagged_anomalies,
+                data_health=cast("DataHealth", report.data_health),
+                flags=flags,
             )
-            statuses.append(
-                AssetDataStatus(
-                    name=name,
-                    bar_count=bar_count,
-                    from_date=from_date,
-                    to_date=to_date,
-                    last_ingested=None,
-                    flagged_anomalies=0,
-                    data_health=health,
-                    flags=[],
-                )
-            )
-        except Exception as e:
-            statuses.append(
-                AssetDataStatus(
-                    name=name,
-                    bar_count=0,
-                    from_date=None,
-                    to_date=None,
-                    last_ingested=None,
-                    flagged_anomalies=0,
-                    data_health="missing",
-                    flags=[
-                        DataFlag(
-                            date="",
-                            violation_type="load_error",
-                            detail=str(e)[:200],
-                        )
-                    ],
-                )
-            )
+        )
 
     total_flags = sum(s.flagged_anomalies for s in statuses)
     return DataStatusResponse(assets=statuses, total_flags=total_flags)
@@ -137,18 +116,18 @@ def get_curve_coverage(
 
 @router.get("/data/qc", response_model=QCReportResponse)
 def get_data_qc(asset: str = Query(...)) -> QCReportResponse:
-    """On-demand data quality assessment for one asset's OHLCV history.
+    """Data quality of one asset's OHLCV history.
 
-    Loads the processed Parquet for the asset, runs QC checks, and
-    returns a QCReport. Computation is fast (< 100ms for 4,150 bars).
+    The report is made from the processed price file and kept until that file
+    changes. Every other screen that shows the health of a market reads it too.
     """
     import datetime as _dt  # noqa: PLC0415
 
     from src.core.config import Config  # noqa: PLC0415
-    from src.data.acquisition_qc import compute_qc  # noqa: PLC0415
-    from src.data.loader import DataLoader  # noqa: PLC0415
+    from src.data.acquisition_qc import stored_qc  # noqa: PLC0415
 
-    def _crit_response(reason: str) -> QCReportResponse:
+    if asset not in KNOWN_ASSETS:
+        # Match existing file's unknown-asset pattern (no HTTPException).
         return QCReportResponse(
             asset=asset,
             generated_at=_dt.datetime.now(_dt.UTC).isoformat(),
@@ -159,22 +138,12 @@ def get_data_qc(asset: str = Query(...)) -> QCReportResponse:
             ohlc_violations=0,
             large_gap_flags=0,
             data_health="crit",
-            anomalies=[reason],
+            anomalies=[
+                f"Unknown asset '{asset}'. Known assets: {sorted(KNOWN_ASSETS)}"
+            ],
         )
 
-    if asset not in KNOWN_ASSETS:
-        # Match existing file's unknown-asset pattern (no HTTPException).
-        return _crit_response(
-            f"Unknown asset '{asset}'. Known assets: {sorted(KNOWN_ASSETS)}"
-        )
-
-    try:
-        config = Config.load()
-        ohlcv = DataLoader(config).load(asset)
-    except Exception as exc:  # noqa: BLE001
-        return _crit_response(f"Failed to load data: {exc}")
-
-    report = compute_qc(ohlcv, asset)
+    report = stored_qc(asset, Config.load())
     return QCReportResponse(
         asset=report.asset,
         generated_at=report.generated_at,
@@ -183,9 +152,13 @@ def get_data_qc(asset: str = Query(...)) -> QCReportResponse:
         to_date=report.to_date,
         zero_volume_days=report.zero_volume_days,
         ohlc_violations=report.ohlc_violations,
+        duplicate_dates=report.duplicate_dates,
+        close_outside_range=report.close_outside_range,
         large_gap_flags=report.large_gap_flags,
-        data_health=report.data_health,
+        flagged_anomalies=report.flagged_anomalies,
+        data_health=cast("DataHealth", report.data_health),
         anomalies=report.anomalies,
+        notes=report.notes,
     )
 
 
@@ -376,7 +349,11 @@ def get_eia_coverage() -> AltDataCoverageResponse:
 
 @router.post("/ingest", response_model=IngestResponse, status_code=202)
 def trigger_ingest(request: IngestRequest) -> IngestResponse:
-    """Trigger DataLoader.load() to refresh processed Parquet from raw CSV."""
+    """Read the processed price file of each target again. Nothing is downloaded.
+
+    A missing file is made from the raw CSV. New prices come from
+    scripts/acquire_data.py.
+    """
     from src.core.config import Config
     from src.data.loader import DataLoader
 

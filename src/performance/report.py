@@ -85,7 +85,7 @@ class PerformanceEngine:
             signal_evaluation: From BacktestResult.signal_evaluation.
 
         Returns:
-            Dict with keys: ic, icir, signal_decay_1, signal_decay_2,
+            Dict with keys: ic, icir, ic_se (if known), signal_decay_1, signal_decay_2,
             signal_decay_5, signal_decay_10, signal_decay_20.
             Or empty dict if signal_evaluation is None.
         """
@@ -96,6 +96,8 @@ class PerformanceEngine:
             "ic": signal_evaluation.ic,
             "icir": signal_evaluation.icir,
         }
+        if signal_evaluation.ic_se is not None:
+            metrics["ic_se"] = signal_evaluation.ic_se
         for horizon, ic_at_horizon in signal_evaluation.ic_decay.items():
             metrics[f"signal_decay_{horizon}"] = ic_at_horizon
 

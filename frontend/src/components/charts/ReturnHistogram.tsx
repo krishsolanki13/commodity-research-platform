@@ -5,26 +5,26 @@
  *   ReturnHistogram (outer) — renders ChartFrame, calls useChartTheme()
  *   ReturnHistogramInner   — accesses ChartFrameCtx, owns the ECharts lifecycle
  *
- * Does NOT: fetch data, compute returns from prices.
+ * The bins, their counts, the mean and the median come from the server.
  */
-import { useEffect, useMemo, useRef } from 'react'
+import { useEffect, useRef } from 'react'
 import type { ECharts } from '@/lib/echarts-setup'
 import { echarts } from '@/lib/echarts-setup'
 import { ChartFrame, useChartFrame } from '@/components/charts/ChartFrame'
 import { useChartTheme, type EChartsTheme } from '@/lib/chart-theme'
+import { percent } from '@/lib/fmt'
 import type { ApiClientError } from '@/api/client'
+import type { components } from '@/api/schema'
+
+type ReturnDistributionResponse = components['schemas']['ReturnDistributionResponse']
 
 interface ReturnHistogramInnerProps {
-  values: number[]
-  bins: number
-  markers: Array<'mean' | 'median'>
+  distribution: ReturnDistributionResponse | null
   theme: EChartsTheme
 }
 
 interface ReturnHistogramProps {
-  values: number[]
-  bins?: number
-  markers?: Array<'mean' | 'median'>
+  distribution: ReturnDistributionResponse | null
   title?: string
   height?: number | string
   loading?: boolean
@@ -32,31 +32,16 @@ interface ReturnHistogramProps {
   syncGroup?: string
 }
 
-function ReturnHistogramInner({ values, bins, markers, theme }: ReturnHistogramInnerProps) {
+/** Index of the bin that holds a value, for a mark on the category axis. */
+function binOf(edges: number[], value: number): number {
+  const next = edges.findIndex((edge) => edge > value)
+  return next === -1 ? edges.length - 2 : next - 1
+}
+
+function ReturnHistogramInner({ distribution, theme }: ReturnHistogramInnerProps) {
   const divRef = useRef<HTMLDivElement>(null)
   const chartRef = useRef<ECharts | null>(null)
   const ctx = useChartFrame()
-
-  const { binData, meanVal, medianVal } = useMemo(() => {
-    if (values.length < 2) return { binData: [] as [string, number][], meanVal: 0, medianVal: 0 }
-
-    const min = Math.min(...values)
-    const max = Math.max(...values)
-    const width = (max - min) / bins || 1
-
-    const nextBins: [string, number][] = Array.from({ length: bins }, (_, i) => {
-      const lo = min + i * width
-      const hi = lo + width
-      const count = values.filter((v) => v >= lo && (i === bins - 1 ? v <= hi : v < hi)).length
-      return [`${(lo * 100).toFixed(2)}%`, count]
-    })
-
-    const sorted = [...values].sort((a, b) => a - b)
-    const mean = values.reduce((a, b) => a + b, 0) / values.length
-    const median = sorted[Math.floor(sorted.length / 2)]
-
-    return { binData: nextBins, meanVal: mean, medianVal: median }
-  }, [values, bins])
 
   useEffect(() => {
     if (!divRef.current) return
@@ -65,33 +50,24 @@ function ReturnHistogramInner({ values, bins, markers, theme }: ReturnHistogramI
     chartRef.current = chart
     ctx?.onChartReady(chart)
 
-    if (binData.length === 0) {
+    if (!distribution || distribution.counts.length === 0) {
       chart.setOption({
         animation: false,
         backgroundColor: 'transparent',
         series: [],
       })
     } else {
-      const markLines: Array<{
-        xAxis: string
-        name: string
-        lineStyle: { type: 'dashed'; color: string }
-      }> = []
-
-      if (markers.includes('mean')) {
-        markLines.push({
-          xAxis: `${(meanVal * 100).toFixed(2)}%`,
-          name: 'Mean',
-          lineStyle: { type: 'dashed', color: theme.amber },
-        })
-      }
-      if (markers.includes('median')) {
-        markLines.push({
-          xAxis: `${(medianVal * 100).toFixed(2)}%`,
-          name: 'Median',
-          lineStyle: { type: 'dashed', color: theme.amber },
-        })
-      }
+      const { edges, counts, mean, median } = distribution
+      const marks = [
+        { name: 'Mean', value: mean, type: 'dashed' as const },
+        { name: 'Median', value: median, type: 'dotted' as const },
+      ]
+        .filter((mark): mark is typeof mark & { value: number } => mark.value !== null)
+        .map(({ name, value, type }) => ({
+          name,
+          xAxis: binOf(edges, value),
+          lineStyle: { type, color: theme.amber },
+        }))
 
       chart.setOption({
         animation: true,
@@ -99,10 +75,10 @@ function ReturnHistogramInner({ values, bins, markers, theme }: ReturnHistogramI
         grid: { top: 16, right: 8, bottom: 40, left: 48 },
         xAxis: {
           type: 'category',
-          data: binData.map(([label]) => label),
+          data: counts.map((_count, i) => percent(edges[i])),
           axisLabel: {
             fontSize: 10,
-            interval: Math.floor(bins / 5),
+            hideOverlap: true,
             color: theme.secondaryText,
             fontFamily: theme.monoFont,
           },
@@ -119,17 +95,14 @@ function ReturnHistogramInner({ values, bins, markers, theme }: ReturnHistogramI
         series: [
           {
             type: 'bar',
-            data: binData.map(([label, count]) => ({
+            data: counts.map((count, i) => ({
               value: count,
               itemStyle: {
-                color: parseFloat(label) < 0 ? `${theme.loss}66` : theme.secondaryText,
+                color: edges[i + 1] <= 0 ? `${theme.loss}66` : theme.secondaryText,
               },
             })),
             barMaxWidth: 8,
-            markLine:
-              markLines.length > 0
-                ? { data: markLines, symbol: 'none', label: { show: false } }
-                : undefined,
+            markLine: { data: marks, symbol: 'none', label: { show: false } },
           },
         ],
         tooltip: {
@@ -140,6 +113,12 @@ function ReturnHistogramInner({ values, bins, markers, theme }: ReturnHistogramI
             color: theme.tooltip.textStyle.color,
             fontFamily: theme.monoFont,
             fontSize: 12,
+          },
+          formatter: (params: unknown) => {
+            const { dataIndex: i, value } = (
+              params as Array<{ dataIndex: number; value: number }>
+            )[0]
+            return `${percent(edges[i])} to ${percent(edges[i + 1])}: ${value} days`
           },
         },
       })
@@ -152,15 +131,13 @@ function ReturnHistogramInner({ values, bins, markers, theme }: ReturnHistogramI
       globalThis.removeEventListener('resize', handleResize)
       chart.dispose()
     }
-  }, [binData, markers, meanVal, medianVal, theme, bins, ctx])
+  }, [distribution, theme, ctx])
 
   return <div ref={divRef} style={{ width: '100%', height: '100%' }} />
 }
 
 export function ReturnHistogram({
-  values,
-  bins = 40,
-  markers = ['mean', 'median'],
+  distribution,
   title,
   height = 250,
   loading,
@@ -171,7 +148,7 @@ export function ReturnHistogram({
 
   return (
     <ChartFrame title={title} height={height} loading={loading} error={error} syncGroup={syncGroup}>
-      <ReturnHistogramInner values={values} bins={bins} markers={markers} theme={theme} />
+      <ReturnHistogramInner distribution={distribution} theme={theme} />
     </ChartFrame>
   )
 }

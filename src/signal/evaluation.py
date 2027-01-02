@@ -8,6 +8,8 @@ Never run a backtest without first evaluating signal quality here.
 from __future__ import annotations
 
 import logging
+import math
+from datetime import date
 from typing import ClassVar
 
 import numpy as np
@@ -15,6 +17,11 @@ import pandas as pd
 
 from src.core.returns import price_return
 from src.core.types import SignalEvaluation
+
+
+def ic_standard_error(n_obs: int) -> float:
+    """Standard error of an IC over n observations when there is no relation."""
+    return 1.0 / math.sqrt(n_obs)
 
 
 class SignalEvaluator:
@@ -26,6 +33,8 @@ class SignalEvaluator:
     ICIR = mean(block IC) / std(block IC) over non-overlapping blocks of
     ic_rolling_window bars; icir_rolling_overlapping keeps the mean / std of the
     overlapping rolling IC.
+    ic_se = 1 / sqrt(n), the standard error of the IC of an unrelated signal.
+    Turnover = mean daily change of the position the strategy holds.
     Decay = IC at horizons {1, 2, 5, 10, 20} bars forward, Pearson and rank.
 
     See ADR-007 and Architecture Section 10.
@@ -48,6 +57,7 @@ class SignalEvaluator:
         self,
         raw_signal: pd.Series,
         ohlcv: pd.DataFrame,
+        position_signal: pd.Series | None = None,
     ) -> SignalEvaluation:
         """Evaluate RawSignal predictive quality against forward returns.
 
@@ -55,7 +65,12 @@ class SignalEvaluator:
             raw_signal: RawSignal Series from a SignalGenerator. Must share
                 the same DatetimeIndex (or overlap) with ohlcv.
             ohlcv: NormalizedOHLCV DataFrame from DataLoader.load(). Used
-                to compute forward log returns.
+                to compute forward price returns.
+            position_signal: Position ({-1, 0, 1}) built from raw_signal with the
+                entry and exit rule of the strategy. Its turnover is then the
+                turnover of a fixed-size backtest on the same bars. Without it
+                the position is the sign of raw_signal, which is the rule only of
+                a strategy that is always in the market.
 
         Returns:
             SignalEvaluation with IC, ICIR, ic_decay, and turnover populated.
@@ -120,9 +135,14 @@ class SignalEvaluator:
                     "SignalEvaluator: insufficient data for IC at horizon %d", h
                 )
 
-        # Turnover: discretize signal at threshold=0 then compute mean abs change
-        position = (raw_signal > 0).astype(int) - (raw_signal < 0).astype(int)
-        turnover = float(position.diff().abs().mean())
+        # A position decided at the close of a bar is held from the next bar on
+        if position_signal is None:
+            position_signal = pd.Series(
+                np.sign(raw_signal.fillna(0.0)), index=raw_signal.index
+            )
+        held = position_signal.astype(float).shift(1).fillna(0.0)
+        turnover = float(held.diff().abs().mean())
+        n_obs = len(s_valid)
 
         return SignalEvaluation(
             signal_name=raw_signal.name or "unnamed",
@@ -137,6 +157,8 @@ class SignalEvaluator:
             rank_ic=rank_ic,
             rank_ic_decay=rank_ic_decay,
             icir_rolling_overlapping=icir_rolling_overlapping,
+            n_obs=n_obs,
+            ic_se=ic_standard_error(n_obs),
         )
 
     def compute_rolling_ic(
@@ -144,6 +166,8 @@ class SignalEvaluator:
         strategy_name: str,
         parameters: dict,
         method: str = "pearson",
+        start: date | None = None,
+        end: date | None = None,
     ) -> pd.Series:
         """Compute rolling information coefficient for this evaluator's asset.
 
@@ -163,6 +187,9 @@ class SignalEvaluator:
             strategy_name: Strategy name (e.g. 'ema_crossover').
             parameters: Strategy parameter dict (e.g. {'fast_period': 50}).
             method: "pearson" (default) or "spearman".
+            start: First day of the prices the signal is built on, as in an
+                evaluation of the same window. None = from the first bar.
+            end: Last day of the prices. None = to the last bar.
 
         Returns:
             pd.Series of rolling IC values indexed by DatetimeIndex (UTC).
@@ -184,7 +211,7 @@ class SignalEvaluator:
         from src.research.pipeline import FeaturePipeline  # noqa: PLC0415
 
         config = Config.load("config/")
-        ohlcv = DataLoader(config).load(self._asset)
+        ohlcv = DataLoader(config).load(self._asset, start=start, end=end)
 
         # DEV-EM5-1: build_pipeline_components returns 2-tuple
         indicators, signal_generator = build_pipeline_components(

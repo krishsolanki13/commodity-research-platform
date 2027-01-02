@@ -4,6 +4,7 @@ import { MOCK_RUN_ID_2 } from './run-list'
 
 type CompareResponse = components['schemas']['CompareResponse']
 
+// equity_normalized is in percent: 18.2 stands for +18.2%
 const BASE_INDEX = [1609459200000, 1609545600000, 1609632000000, 1609718400000]
 
 export const compareFixture: CompareResponse = {
@@ -25,6 +26,16 @@ export const compareFixture: CompareResponse = {
         calmar: 0.187,
         sortino: 0.412,
       },
+      metrics_vs_first: {
+        sharpe: 0,
+        max_drawdown: 0,
+        total_return: 0,
+        cagr: 0,
+        win_rate: 0,
+        profit_factor: 0,
+        calmar: 0,
+        sortino: 0,
+      },
     },
     {
       run_id: MOCK_RUN_ID_2,
@@ -43,6 +54,16 @@ export const compareFixture: CompareResponse = {
         calmar: 0.205,
         sortino: 0.521,
       },
+      metrics_vs_first: {
+        sharpe: 0.111,
+        max_drawdown: -0.0263,
+        total_return: 0.049,
+        cagr: 0.0041,
+        win_rate: 0.052,
+        profit_factor: 0.27,
+        calmar: 0.018,
+        sortino: 0.109,
+      },
     },
   ],
   aligned_series: [
@@ -50,22 +71,14 @@ export const compareFixture: CompareResponse = {
       run_id: MOCK_RUN_ID,
       equity_normalized: {
         index: BASE_INDEX,
-        columns: { value: [0, 0.012, 0.008, 0.019] },
-      },
-      rolling_sharpe_63: {
-        index: BASE_INDEX,
-        columns: { value: [null, null, 0.28, 0.31] },
+        columns: { value: [0, 1.2, 0.8, 18.2] },
       },
     },
     {
       run_id: MOCK_RUN_ID_2,
       equity_normalized: {
         index: BASE_INDEX,
-        columns: { value: [0, 0.018, 0.015, 0.027] },
-      },
-      rolling_sharpe_63: {
-        index: BASE_INDEX,
-        columns: { value: [null, null, 0.38, 0.42] },
+        columns: { value: [0, 1.8, 1.5, 23.1] },
       },
     },
   ],

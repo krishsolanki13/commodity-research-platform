@@ -1,4 +1,3 @@
-import { useState } from 'react'
 import { useAssets } from '@/api/hooks/useAssets'
 import { useDataStatus } from '@/api/hooks/useDataStatus'
 import { useIngestMutation } from '@/api/hooks/useIngestMutation'
@@ -11,6 +10,7 @@ import type { RangePreset } from '@/lib/date-range'
 import { useUrlState } from '@/lib/useUrlState'
 import { z } from 'zod'
 import { cn } from '@/lib/cn'
+import { fmt } from '@/lib/fmt'
 
 const rangeSchema = z.object({
   range: z.enum(['1M', '3M', '6M', '1Y', '3Y', '5Y', 'MAX']).default('1Y'),
@@ -21,26 +21,6 @@ export function UniverseStatsBar() {
   const { data: status } = useDataStatus()
   const ingest = useIngestMutation()
   const [{ range }, setUrlState] = useUrlState(rangeSchema, { range: '1Y' })
-  // Backend may return last_ingestion: null — stamp local time after a successful re-ingest.
-  const [lastIngestedAt, setLastIngestedAt] = useState<Date | null>(() => {
-    try {
-      const stored = localStorage.getItem('commodity_research_last_ingested')
-      return stored ? new Date(stored) : null
-    } catch {
-      return null
-    }
-  })
-
-  const lastIngestionDisplay = lastIngestedAt
-    ? lastIngestedAt.toLocaleString('en-GB', {
-        day: '2-digit',
-        month: 'short',
-        hour: '2-digit',
-        minute: '2-digit',
-        hour12: false,
-      })
-    : (universe?.last_ingestion ?? '—')
-
   const metrics: MetricStatProps[] = [
     {
       label: 'ASSETS TRACKED',
@@ -49,21 +29,25 @@ export function UniverseStatsBar() {
       tone: 'neutral',
     },
     {
-      label: 'LAST RELOAD',
-      value: lastIngestionDisplay,
+      label: 'PRICES TO',
+      value: universe?.prices_to ?? null,
       format: 'raw',
       tone: 'neutral',
-      hint: lastIngestedAt
-        ? `Ingested at ${lastIngestedAt.toLocaleString()}`
-        : universe?.last_ingestion
-          ? `Last ingested ${universe.last_ingestion}`
-          : 'Never ingested',
+      hint: 'The oldest last price date of the markets',
+    },
+    {
+      label: 'DATA FILES WRITTEN',
+      value: universe?.last_ingestion ? fmt.utcMinute(universe.last_ingestion) : null,
+      format: 'raw',
+      tone: 'neutral',
+      hint: 'When the newest processed price file was written',
     },
     {
       label: 'FLAGGED ANOMALIES',
       value: status?.total_flags ?? null,
       format: 'integer',
       tone: 'neutral',
+      hint: 'Bars with a duplicate date, a high under the low, or a move of more than 15% in a day',
     },
     {
       label: 'RUNS TOTAL',
@@ -106,44 +90,26 @@ export function UniverseStatsBar() {
                 <Button
                   variant="outline"
                   size="sm"
-                  onClick={() =>
-                    ingest.mutate(
-                      { asset: null },
-                      {
-                        onSuccess: () => {
-                          const now = new Date()
-                          setLastIngestedAt(now)
-                          try {
-                            localStorage.setItem(
-                              'commodity_research_last_ingested',
-                              now.toISOString()
-                            )
-                          } catch {
-                            // localStorage not available — session-only fallback
-                          }
-                        },
-                      }
-                    )
-                  }
+                  onClick={() => ingest.mutate({ asset: null })}
                   disabled={ingest.isPending}
                 >
-                  {ingest.isPending ? 'Ingesting…' : 'Reload data'}
+                  {ingest.isPending ? 'Reloading\u2026' : 'Reload from disk'}
                 </Button>
               </TooltipTrigger>
               <TooltipContent>
-                Loads from local Parquet files. To download fresh data, run acquire_data.py from the
-                terminal.
+                Reads the local price files again. Nothing is downloaded: for new prices run
+                scripts/acquire_data.py in a terminal.
               </TooltipContent>
             </Tooltip>
           </TooltipProvider>
           {ingest.isSuccess && (
             <span className="ml-2 text-xs text-text-secondary">
-              {ingest.data?.assets_ingested?.length ?? 6} assets ingested
+              {ingest.data.assets_ingested.length} markets reloaded
             </span>
           )}
         </div>
       </div>
-      <MetricGrid metrics={metrics} loading={universeLoading} />
+      <MetricGrid metrics={metrics} columns={5} loading={universeLoading} />
     </div>
   )
 }

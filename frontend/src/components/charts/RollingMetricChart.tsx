@@ -1,66 +1,46 @@
 /**
- * RollingMetricChart — rolling Sharpe + rolling drawdown over time.
+ * RollingMetricChart: Sharpe ratio over 63 days and drawdown over time.
  *
  * Architecture:
  *   RollingMetricChart (outer) — renders ChartFrame, calls useChartTheme()
  *   RollingMetricChartInner   — accesses ChartFrameCtx, owns the ECharts lifecycle
  *
- * All rolling computations are client-side display transforms — zero API calls.
+ * Both series come from the server. The drawdown is the one from the highest equity so far, not
+ * of a window. They are joined by date.
  *
  * CRITICAL:
  *   - connectNulls: false on BOTH series
  *   - drawdown yAxis: max: 0 (0 at top, depth reads downward)
  *
- * Does NOT: fetch data.
+ * Does NOT: fetch data, compute a metric.
  */
 import { useEffect, useRef } from 'react'
 import type { ECharts } from '@/lib/echarts-setup'
 import { echarts } from '@/lib/echarts-setup'
 import { ChartFrame, useChartFrame } from '@/components/charts/ChartFrame'
 import { useChartTheme, type EChartsTheme } from '@/lib/chart-theme'
-import { fmtDate } from '@/lib/fmt'
+import { dec, fmtDate, pct } from '@/lib/fmt'
+import { valuesOn } from '@/lib/series'
 import type { components } from '@/api/schema'
 
 type ColumnarSeries = components['schemas']['ColumnarSeries']
 
-function rollingMetric(pnl: (number | null)[], w: number): (number | null)[] {
-  return pnl.map((_, i) => {
-    if (i < w) return null
-    const slice = pnl.slice(i - w, i).filter((v): v is number => v !== null)
-    if (slice.length < Math.floor(w * 0.8)) return null
-    const mean = slice.reduce((a, b) => a + b, 0) / slice.length
-    const variance = slice.reduce((a, b) => a + (b - mean) ** 2, 0) / slice.length
-    const std = Math.sqrt(variance)
-    return std === 0 ? 0 : (mean / std) * Math.sqrt(252)
-  })
-}
-
-function rollingDrawdown(equity: (number | null)[]): (number | null)[] {
-  let peak = -Infinity
-  return equity.map((v) => {
-    if (v === null) return null
-    if (v > peak) peak = v
-    return peak > 0 ? (v - peak) / peak : 0
-  })
-}
+const SHARPE = 'Sharpe (63 days)'
+const DRAWDOWN = 'Drawdown'
 
 // ---------------------------------------------------------------------------
 // Props
 // ---------------------------------------------------------------------------
 
 interface RollingMetricChartInnerProps {
-  pnl: ColumnarSeries
-  equity: ColumnarSeries
-  window: number
-  metrics: ('sharpe' | 'drawdown')[]
+  sharpe: ColumnarSeries
+  drawdown: ColumnarSeries
   theme: EChartsTheme
 }
 
 interface RollingMetricChartProps {
-  pnl: ColumnarSeries
-  equity: ColumnarSeries
-  window?: number
-  metrics?: ('sharpe' | 'drawdown')[]
+  sharpe: ColumnarSeries
+  drawdown: ColumnarSeries
   title?: string
   height?: number | string
   loading?: boolean
@@ -71,13 +51,7 @@ interface RollingMetricChartProps {
 // Inner component — owns ECharts lifecycle, accesses ChartFrameContext
 // ---------------------------------------------------------------------------
 
-function RollingMetricChartInner({
-  pnl,
-  equity,
-  window: w,
-  metrics,
-  theme,
-}: RollingMetricChartInnerProps) {
+function RollingMetricChartInner({ sharpe, drawdown, theme }: RollingMetricChartInnerProps) {
   const divRef = useRef<HTMLDivElement>(null)
   const chartRef = useRef<ECharts | null>(null)
   const ctx = useChartFrame()
@@ -89,96 +63,62 @@ function RollingMetricChartInner({
     chartRef.current = chart
     ctx?.onChartReady(chart)
 
-    const pnlCols = pnl.columns as Record<string, (number | null)[]>
-    const equityCols = equity.columns as Record<string, (number | null)[]>
-    const pnlValues = pnlCols['value'] ?? []
-    const equityValues = equityCols['value'] ?? []
-
-    const showSharpe = metrics.includes('sharpe')
-    const showDrawdown = metrics.includes('drawdown')
-
-    const sharpeSeries = showSharpe ? rollingMetric(pnlValues, w) : []
-    const drawdownSeries = showDrawdown ? rollingDrawdown(equityValues) : []
+    const dates = drawdown.index
+    const axisText = {
+      color: theme.secondaryText,
+      fontFamily: theme.monoFont,
+      fontSize: 11,
+    }
 
     const yAxes = [
-      ...(showSharpe
-        ? [
-            {
-              type: 'value' as const,
-              name: 'Sharpe',
-              axisLabel: {
-                color: theme.secondaryText,
-                fontFamily: theme.monoFont,
-                fontSize: 11,
-                formatter: (v: number) => v.toFixed(2),
-              },
-              axisPointer: {
-                label: {
-                  formatter: (p: { value: number }) => Number(p.value).toFixed(2),
-                },
-              },
-              splitLine: { lineStyle: { color: theme.gridlineColor } },
-            },
-          ]
-        : []),
-      ...(showDrawdown
-        ? [
-            {
-              type: 'value' as const,
-              name: 'Drawdown',
-              max: 0,
-              splitNumber: 4,
-              minInterval: 0.02,
-              axisLabel: {
-                color: theme.secondaryText,
-                fontFamily: theme.monoFont,
-                fontSize: 11,
-                formatter: (v: number) => `${(v * 100).toFixed(1)}%`,
-              },
-              axisPointer: {
-                label: {
-                  formatter: (p: { value: number }) => Number(p.value).toFixed(2),
-                },
-              },
-              splitLine: { show: false },
-            },
-          ]
-        : []),
+      {
+        type: 'value' as const,
+        name: 'Sharpe',
+        axisLabel: { ...axisText, formatter: (v: number) => v.toFixed(2) },
+        axisPointer: {
+          label: { formatter: (p: { value: number }) => Number(p.value).toFixed(2) },
+        },
+        splitLine: { lineStyle: { color: theme.gridlineColor } },
+      },
+      {
+        type: 'value' as const,
+        name: 'Drawdown',
+        max: 0,
+        splitNumber: 4,
+        minInterval: 0.02,
+        axisLabel: { ...axisText, formatter: (v: number) => pct(v, 1) },
+        axisPointer: {
+          label: { formatter: (p: { value: number }) => pct(Number(p.value), 1) },
+        },
+        splitLine: { show: false },
+      },
     ]
 
     const series = [
-      ...(showSharpe
-        ? [
-            {
-              type: 'line' as const,
-              name: 'Rolling Sharpe',
-              data: sharpeSeries,
-              color: theme.amber,
-              connectNulls: false,
-              showSymbol: false,
-              yAxisIndex: 0,
-              markLine: {
-                silent: true,
-                data: [{ yAxis: 0 }],
-                lineStyle: { type: 'dashed' as const, color: theme.secondaryText },
-              },
-            },
-          ]
-        : []),
-      ...(showDrawdown
-        ? [
-            {
-              type: 'line' as const,
-              name: 'Rolling Drawdown',
-              data: drawdownSeries,
-              color: theme.loss,
-              areaStyle: { color: theme.lossFill },
-              connectNulls: false,
-              showSymbol: false,
-              yAxisIndex: showSharpe ? 1 : 0,
-            },
-          ]
-        : []),
+      {
+        type: 'line' as const,
+        name: SHARPE,
+        data: valuesOn(dates, sharpe, 'value'),
+        color: theme.amber,
+        connectNulls: false,
+        showSymbol: false,
+        yAxisIndex: 0,
+        markLine: {
+          silent: true,
+          data: [{ yAxis: 0 }],
+          lineStyle: { type: 'dashed' as const, color: theme.secondaryText },
+        },
+      },
+      {
+        type: 'line' as const,
+        name: DRAWDOWN,
+        data: valuesOn(dates, drawdown, 'value'),
+        color: theme.loss,
+        areaStyle: { color: theme.lossFill },
+        connectNulls: false,
+        showSymbol: false,
+        yAxisIndex: 1,
+      },
     ]
 
     chart.setOption({
@@ -220,14 +160,16 @@ function RollingMetricChartInner({
           const date = Number.isFinite(axisMs) ? fmtDate(axisMs) : String(axisRaw ?? '')
           const lines = items.map((p) => {
             const raw = Array.isArray(p.value) ? p.value[1] : p.value
-            return `${p.marker ?? ''}${p.seriesName}: ${Number(raw ?? 0).toFixed(3)}`
+            const shown =
+              raw == null ? '\u2014' : p.seriesName === DRAWDOWN ? pct(raw, 2) : dec(raw, 2)
+            return `${p.marker ?? ''}${p.seriesName}: ${shown}`
           })
           return [date, ...lines].join('<br/>')
         },
       },
       xAxis: {
         type: 'category' as const,
-        data: pnl.index,
+        data: dates,
         axisLabel: {
           color: theme.secondaryText,
           fontFamily: theme.monoFont,
@@ -249,7 +191,7 @@ function RollingMetricChartInner({
       globalThis.removeEventListener('resize', handleResize)
       chart.dispose()
     }
-  }, [pnl, equity, w, metrics, theme, ctx])
+  }, [sharpe, drawdown, theme, ctx])
 
   return <div ref={divRef} style={{ width: '100%', height: '100%' }} />
 }
@@ -259,10 +201,8 @@ function RollingMetricChartInner({
 // ---------------------------------------------------------------------------
 
 export function RollingMetricChart({
-  pnl,
-  equity,
-  window = 63,
-  metrics = ['sharpe', 'drawdown'],
+  sharpe,
+  drawdown,
   title,
   height = 280,
   loading,
@@ -272,13 +212,7 @@ export function RollingMetricChart({
 
   return (
     <ChartFrame title={title} height={height} loading={loading} error={error}>
-      <RollingMetricChartInner
-        pnl={pnl}
-        equity={equity}
-        window={window}
-        metrics={metrics}
-        theme={theme}
-      />
+      <RollingMetricChartInner sharpe={sharpe} drawdown={drawdown} theme={theme} />
     </ChartFrame>
   )
 }

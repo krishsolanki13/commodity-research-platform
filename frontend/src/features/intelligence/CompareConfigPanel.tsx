@@ -1,7 +1,7 @@
 import { z } from 'zod'
-import { ASSET_NAMES, useCurveAvailableAssets } from '@/api/hooks'
+import { useCurveAvailableAssets } from '@/api/hooks'
 import { cn } from '@/lib/cn'
-import { displayName } from '@/lib/commodity'
+import { CHART_MARKETS, displayName } from '@/lib/commodity'
 import { useUrlState } from '@/lib/useUrlState'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/ui/select'
 import { Separator } from '@/ui/separator'
@@ -15,7 +15,7 @@ export function CompareConfigPanel() {
   const [urlState, setUrlState] = useUrlState(compareSchema, { n_contracts: 4 })
   const { data: available, isLoading } = useCurveAvailableAssets()
   const assetList = (urlState.assets ?? '').split(',').filter(Boolean).slice(0, 4)
-  const availableAssets = available?.assets ?? ASSET_NAMES
+  const availableAssets = available?.assets ?? CHART_MARKETS.map((market) => market.name)
 
   function toggleAsset(name: string) {
     const updated = assetList.includes(name)

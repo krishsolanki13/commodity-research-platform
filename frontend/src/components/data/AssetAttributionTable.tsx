@@ -1,4 +1,5 @@
 import { displayName } from '@/lib/commodity'
+import { EM_DASH } from '@/lib/evidence'
 import { fmt } from '@/lib/fmt'
 import { cn } from '@/lib/cn'
 import { LoadingSkeleton } from '@/components/layout/LoadingSkeleton'
@@ -6,7 +7,8 @@ import { LoadingSkeleton } from '@/components/layout/LoadingSkeleton'
 interface AssetAttributionTableProps {
   absolutePnlByAsset: Record<string, number>
   assets: string[]
-  initialCapitalPerAsset: number
+  /** The same P&L as a fraction of the capital of the asset. */
+  pnlPctByAsset: Record<string, number>
   loading?: boolean
   className?: string
 }
@@ -14,7 +16,7 @@ interface AssetAttributionTableProps {
 export function AssetAttributionTable({
   absolutePnlByAsset,
   assets,
-  initialCapitalPerAsset,
+  pnlPctByAsset,
   loading,
   className,
 }: AssetAttributionTableProps) {
@@ -37,9 +39,14 @@ export function AssetAttributionTable({
       </thead>
       <tbody>
         {assets.map((asset) => {
-          const pnl = absolutePnlByAsset[asset] ?? 0
-          const pnlPct = initialCapitalPerAsset > 0 ? pnl / initialCapitalPerAsset : 0
-          const color = pnl >= 0 ? 'var(--text-gain)' : 'var(--text-loss)'
+          const pnl = absolutePnlByAsset[asset]
+          const pnlPct = pnlPctByAsset[asset]
+          const color =
+            pnl === undefined
+              ? 'var(--text-secondary)'
+              : pnl >= 0
+                ? 'var(--text-gain)'
+                : 'var(--text-loss)'
 
           return (
             <tr key={asset} className="border-t border-border-default hover:bg-bg-hover">
@@ -48,11 +55,10 @@ export function AssetAttributionTable({
                 <div className="font-mono text-xs text-text-secondary">{asset}</div>
               </td>
               <td className="px-3 py-2 text-right font-mono" style={{ color }}>
-                {pnl >= 0 ? '+' : ''}
-                {fmt.compactUsd(pnl)}
+                {pnl === undefined ? EM_DASH : `${pnl >= 0 ? '+' : ''}${fmt.compactUsd(pnl)}`}
               </td>
               <td className="px-3 py-2 text-right font-mono text-xs" style={{ color }}>
-                {fmt.percent(pnlPct)}
+                {pnlPct === undefined ? EM_DASH : fmt.percent(pnlPct)}
               </td>
             </tr>
           )

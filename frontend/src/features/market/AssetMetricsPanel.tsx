@@ -1,35 +1,25 @@
-import { useMemo } from 'react'
 import { MetricGrid } from '@/components/data/MetricGrid'
 import type { MetricStatProps } from '@/components/data/MetricStat'
 import { fmt } from '@/lib/fmt'
 import type { components } from '@/api/schema'
 
 type AssetSummaryResponse = components['schemas']['AssetSummaryResponse']
-type OhlcvResponse = components['schemas']['OhlcvResponse']
 
 interface AssetMetricsPanelProps {
   asset: string
   summary: AssetSummaryResponse | null
-  ohlcv?: OhlcvResponse | null
   loading?: boolean
 }
 
-export function AssetMetricsPanel({ asset, summary, ohlcv, loading }: AssetMetricsPanelProps) {
-  const oneYearReturn = useMemo(() => {
-    const closes = ohlcv?.data?.columns?.close?.filter((v): v is number => v !== null)
-    if (!closes || closes.length < 252) return null
-    const oneYearAgo = closes[closes.length - 252]
-    const latest = closes[closes.length - 1]
-    if (!oneYearAgo || !latest) return null
-    return (latest - oneYearAgo) / oneYearAgo
-  }, [ohlcv])
+export function AssetMetricsPanel({ asset, summary, loading }: AssetMetricsPanelProps) {
+  const oneYearReturn = summary?.return_1y ?? null
 
   // MetricStat accepts string | number. LAST uses fmt.price string directly so
   // trailing zeros are preserved (Number() would strip them).
-  // When ohlcv yields a 1Y return, replace 1M% with 1Y% (6 metrics max, never 7).
+  // With a year of prices 1Y% takes the place of 1M% (6 metrics max, never 7).
   const periodReturnMetric: MetricStatProps =
     oneYearReturn !== null
-      ? { label: '1Y%', value: oneYearReturn, format: 'percent' }
+      ? { label: '1Y%', value: oneYearReturn, format: 'percent', hint: 'Over 252 bars' }
       : { label: '1M%', value: summary?.return_1m ?? null, format: 'percent' }
 
   const metrics: MetricStatProps[] = [

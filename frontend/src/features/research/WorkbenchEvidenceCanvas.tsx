@@ -6,6 +6,7 @@ import { RegimeContextChip } from '@/features/intelligence/RegimeContextChip'
 import { ICDecayChart } from '@/components/charts/ICDecayChart'
 import { ICRollingChart } from '@/components/charts/ICRollingChart'
 import { BlockIcirStat } from '@/components/data/BlockIcirStat'
+import { IcStat } from '@/components/data/IcStat'
 import { MetricStat } from '@/components/data/MetricStat'
 import { FeatureSpecTable } from '@/components/data/FeatureSpecTable'
 import { AdfTable } from '@/features/research/AdfTable'
@@ -66,7 +67,7 @@ export function WorkbenchEvidenceCanvas({
     enabled ? asset : null,
     enabled ? strategy : null,
     enabled ? params : null,
-    63
+    enabled ? { from_date: fromDate, to_date: toDate } : null
   )
 
   if (!evaluationResult) {
@@ -119,16 +120,16 @@ export function WorkbenchEvidenceCanvas({
 
           <div className="flex flex-col gap-4">
             <div className="grid w-full grid-cols-5 gap-4">
-              <MetricStat label="IC" value={evalData.ic} format="ic" />
+              <IcStat evaluation={evalData} />
               <MetricStat label="RANK IC" value={evalData.rank_ic} format="ic" tone="neutral" />
               <BlockIcirStat evaluation={evalData} />
               <MetricStat label="TURNOVER" value={evalData.turnover} format="percent" />
               <MetricStat
-                label="EVAL WINDOW"
+                label="SIGNAL BARS"
                 value={evalData.evaluation_window}
                 format="integer"
                 tone="neutral"
-                hint="bars"
+                hint="Bars of the window on which the signal has a value"
               />
             </div>
             <p className="font-mono text-xs text-text-secondary">
@@ -140,6 +141,7 @@ export function WorkbenchEvidenceCanvas({
             <ICRollingChart
               ic={icSeries}
               window={rollingIcData?.window ?? 63}
+              standardError={rollingIcData?.ic_se}
               title="Rolling IC"
               height={220}
               loading={rollingIcLoading}

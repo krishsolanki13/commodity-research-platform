@@ -1,31 +1,29 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, beforeEach } from 'vitest'
 import { render } from '@testing-library/react'
-import { QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter } from 'react-router-dom'
-import type { ReactNode } from 'react'
-import { queryClient as qc } from '@/app/queryClient'
 import { ReturnHistogram } from '@/components/charts/ReturnHistogram'
-
-const returns = Array.from({ length: 100 }, (_, i) => Math.sin(i * 0.1) * 0.01)
-
-function Wrapper({ children }: { children: ReactNode }) {
-  return (
-    <QueryClientProvider client={qc}>
-      <MemoryRouter>{children}</MemoryRouter>
-    </QueryClientProvider>
-  )
-}
+import { returnDistributionFixture } from '../../mocks/fixtures/returns'
+import { mockChartInstance } from '../../setup'
 
 describe('ReturnHistogram', () => {
-  it('renders without errors with 100 return values', () => {
-    expect(() =>
-      render(<ReturnHistogram values={returns} height={250} />, { wrapper: Wrapper })
-    ).not.toThrow()
+  beforeEach(() => mockChartInstance.setOption.mockClear())
+
+  // Input: the distribution of the server for 4,255 returns, one of them the -306% of WTI in
+  // April 2020. Before, the browser took log returns of thinned prices, which has no value there.
+  it('draws the counts the server sent', () => {
+    render(<ReturnHistogram distribution={returnDistributionFixture} height={250} />)
+    const option = mockChartInstance.setOption.mock.calls.at(-1)![0] as {
+      series: { data: unknown[] }[]
+    }
+    const counts = option.series[0].data.map((bar) =>
+      Number(typeof bar === 'number' ? bar : (bar as { value: number }).value)
+    )
+    expect(counts).toEqual(returnDistributionFixture.counts)
   })
 
-  it('empty values array does not throw', () => {
-    expect(() =>
-      render(<ReturnHistogram values={[]} height={250} />, { wrapper: Wrapper })
-    ).not.toThrow()
+  it('draws nothing without a return', () => {
+    const none = { ...returnDistributionFixture, n: 0, edges: [], counts: [] }
+    render(<ReturnHistogram distribution={none} />)
+    const option = mockChartInstance.setOption.mock.calls.at(-1)![0] as { series: unknown[] }
+    expect(option.series).toEqual([])
   })
 })

@@ -5,6 +5,7 @@
 import { AlertTriangle } from 'lucide-react'
 import { EmptyState } from '@/components/layout/EmptyState'
 import { BlockIcirStat } from '@/components/data/BlockIcirStat'
+import { IcStat } from '@/components/data/IcStat'
 import { MetricStat } from '@/components/data/MetricStat'
 import { ICDecayChart } from '@/components/charts/ICDecayChart'
 import { Panel } from '@/ui/Panel'
@@ -58,7 +59,7 @@ export function EvalSummaryCard({
     <Panel title="Signal Evaluation">
       <div className="flex flex-col gap-4">
         <div className="flex w-full justify-around">
-          <MetricStat label="IC" value={evaluation.ic} format="ic" />
+          <IcStat evaluation={evaluation} />
           <MetricStat label="RANK IC" value={evaluation.rank_ic} format="ic" tone="neutral" />
           <BlockIcirStat evaluation={evaluation} />
           <MetricStat label="TURNOVER" value={evaluation.turnover} format="percent" />

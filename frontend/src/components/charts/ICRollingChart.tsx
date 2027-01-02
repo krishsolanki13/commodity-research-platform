@@ -32,9 +32,12 @@ interface ICRollingChartInnerProps {
 interface ICRollingChartProps {
   ic: ColumnarSeries
   window: number
+  /** Standard error of each value if there were no relation. */
+  standardError?: number
   title?: string
   height?: number | string
   loading?: boolean
+  empty?: { message: string }
 }
 
 // ---------------------------------------------------------------------------
@@ -206,12 +209,27 @@ function ICRollingChartInner({ ic, window: _window, theme }: ICRollingChartInner
 // Outer component
 // ---------------------------------------------------------------------------
 
-export function ICRollingChart({ ic, window, title, height = 200, loading }: ICRollingChartProps) {
+export function ICRollingChart({
+  ic,
+  window,
+  standardError,
+  title,
+  height = 200,
+  loading,
+  empty,
+}: ICRollingChartProps) {
   const theme = useChartTheme()
 
   return (
-    <ChartFrame title={title} height={height} loading={loading}>
-      <ICRollingChartInner ic={ic} window={window} theme={theme} />
-    </ChartFrame>
+    <div className="flex flex-col gap-1">
+      <ChartFrame title={title} height={height} loading={loading} empty={empty}>
+        <ICRollingChartInner ic={ic} window={window} theme={theme} />
+      </ChartFrame>
+      {standardError != null && (
+        <p className="font-mono text-xs text-text-secondary">
+          Each value covers {window} bars and has a standard error of {dec(standardError, 3)}.
+        </p>
+      )}
+    </div>
   )
 }

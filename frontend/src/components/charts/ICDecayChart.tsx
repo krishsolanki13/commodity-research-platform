@@ -34,7 +34,10 @@ interface ICDecayChartProps {
   loading?: boolean
 }
 
-const HORIZON_LABELS = ['1 bar', '2 bars', '5 bars', '10 bars', '20 bars']
+/** 1 -> "1 bar", 5 -> "5 bars". */
+function horizonLabel(horizon: number): string {
+  return `${horizon} bar${horizon === 1 ? '' : 's'}`
+}
 
 // ---------------------------------------------------------------------------
 // Inner component
@@ -67,7 +70,7 @@ function ICDecayChartInner({ decay, theme }: ICDecayChartInnerProps) {
       grid: { left: 50, right: 48, top: '8%', bottom: '12%' },
       xAxis: {
         type: 'category' as const,
-        data: HORIZON_LABELS,
+        data: decay.map((d) => horizonLabel(d.horizon)),
         axisLabel: {
           color: theme.secondaryText,
           fontFamily: theme.monoFont,

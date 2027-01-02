@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any
 
 import pandas as pd
 
+from src.validation.basis import DEFAULT_CAPITAL_USD
 from src.validation.trials import (
     WFO_KIND,
     TrialRegistryError,
@@ -27,6 +28,7 @@ from src.validation.trials import (
 
 if TYPE_CHECKING:
     from src.core.config import Config
+    from src.core.registry import PositionSizer
     from src.core.types import TrainTestSplit
     from src.validation.trials import TrialRegistry
 
@@ -169,15 +171,24 @@ def grid_sha256(
     n_splits: int,
     embargo_bars: int,
     min_train_bars: int,
+    execution: Mapping[str, Any] | None = None,
 ) -> str:
-    """Identify one walk-forward procedure by its points and split settings."""
+    """Identify one walk-forward procedure by its points and split settings.
+
+    execution holds the sizing, costs, capital and period that differ from the
+    defaults. They make another procedure, with a track of its own. Without a
+    difference the identity is that of the points and the splits alone.
+    """
+    content: dict[str, Any] = {
+        "points": sorted(point.key for point in points),
+        "n_splits": int(n_splits),
+        "embargo_bars": int(embargo_bars),
+        "min_train_bars": int(min_train_bars),
+    }
+    if execution:
+        content["execution"] = dict(execution)
     payload = json.dumps(
-        {
-            "points": sorted(point.key for point in points),
-            "n_splits": int(n_splits),
-            "embargo_bars": int(embargo_bars),
-            "min_train_bars": int(min_train_bars),
-        },
+        content,
         sort_keys=True,
         separators=(",", ":"),
         ensure_ascii=True,
@@ -192,8 +203,13 @@ def engine_evaluator(
     parameters: Mapping[str, Any],
     ohlcv: pd.DataFrame,
     config: Config,
+    sizer: PositionSizer | None = None,
+    initial_capital: float = DEFAULT_CAPITAL_USD,
 ) -> Evaluate:
-    """Evaluate a signal window with the backtesting engine, costs and sizer."""
+    """Evaluate a signal window with the backtesting engine, costs and sizer.
+
+    Without a sizer the default of the configuration is used.
+    """
     from src.backtesting.engine import VectorizedBacktester  # noqa: PLC0415
 
     def evaluate(signal: pd.Series) -> WindowRun:
@@ -203,6 +219,8 @@ def engine_evaluator(
             signal_name=signal_name,
             config=config,
             parameters=dict(parameters),
+            initial_capital_usd=initial_capital,
+            sizer=sizer,
         )
         result = backtester.run(signal, ohlcv.loc[signal.index[0] : signal.index[-1]])
         return WindowRun(

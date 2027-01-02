@@ -1,7 +1,6 @@
 // REQUIRES: ParallelChart + ParallelComponent registered in echarts-setup.ts
-// Cursor adds these in TASK 1 of the cursor prompt — must be done before this renders
 
-import { useEffect, useRef } from 'react'
+import { useEffect, useMemo, useRef } from 'react'
 import { echarts } from '@/lib/echarts-setup'
 import { resolveCssVar, useChartTheme, type EChartsTheme } from '@/lib/chart-theme'
 import { ChartFrame, useChartFrame } from '@/components/charts/ChartFrame'
@@ -22,9 +21,17 @@ interface InnerProps {
   theme: EChartsTheme
 }
 
-function ParallelCoordinatesInner({ runs, paramKeys, theme }: InnerProps) {
+/** Completed runs with a Sharpe ratio. A failed run has no place on the Sharpe axis. */
+function drawnRuns(runs: SweepRunSummaryResponse[]) {
+  return runs.flatMap((run) =>
+    run.status === 'complete' && run.sharpe != null ? [{ ...run, sharpe: run.sharpe }] : []
+  )
+}
+
+function ParallelCoordinatesInner({ runs: allRuns, paramKeys, theme }: InnerProps) {
   const containerRef = useRef<HTMLDivElement>(null)
   const ctx = useChartFrame()
+  const runs = useMemo(() => drawnRuns(allRuns), [allRuns])
 
   useEffect(() => {
     if (!containerRef.current || !runs.length || !paramKeys.length) return
@@ -34,7 +41,7 @@ function ParallelCoordinatesInner({ runs, paramKeys, theme }: InnerProps) {
     const gainColor = resolveCssVar('--gain-500', '#3FB68B')
     const textSecondary = resolveCssVar('--gray-400', '#7C8A9C')
 
-    const sharpes = runs.map((r) => r.sharpe ?? 0)
+    const sharpes = runs.map((r) => r.sharpe)
     const minSharpe = Math.min(...sharpes)
     const maxSharpe = Math.max(...sharpes)
 
@@ -61,8 +68,9 @@ function ParallelCoordinatesInner({ runs, paramKeys, theme }: InnerProps) {
     ]
 
     const seriesData = runs.map((run) => [
-      ...paramKeys.map((k) => ((run.parameters as Record<string, unknown>)?.[k] as number) ?? 0),
-      run.sharpe ?? 0,
+      // '-' is an empty value of the chart
+      ...paramKeys.map((k) => (run.parameters as Record<string, number | undefined>)[k] ?? '-'),
+      run.sharpe,
     ])
 
     const chart = echarts.init(containerRef.current, null, { renderer: 'canvas' })

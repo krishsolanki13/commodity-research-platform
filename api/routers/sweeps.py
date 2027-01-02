@@ -13,6 +13,7 @@ import json
 import logging
 import math
 from pathlib import Path
+from typing import cast
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Query
 
@@ -169,20 +170,19 @@ def _result_to_response(
         for r in data.get("runs", [])
     ]
 
-    # Sort: failed runs always last; within each group sort by metric
-    def _sort_key(run: SweepRunSummaryResponse) -> tuple:
-        is_failed = run.status != "complete"
-        if sort_by == "sharpe":
-            val = run.sharpe if run.sharpe is not None else float("-inf")
-        elif sort_by == "total_return":
-            val = run.total_return if run.total_return is not None else float("-inf")
-        elif sort_by == "max_drawdown":
-            val = run.max_drawdown if run.max_drawdown is not None else float("-inf")
-        else:
-            val = run.sharpe if run.sharpe is not None else float("-inf")
-        return (is_failed, val)
+    # The metric orders the completed runs. Runs without one come last in both
+    # directions, in the order of the grid.
+    def _metric(run: SweepRunSummaryResponse) -> float | None:
+        value: float | None = getattr(run, sort_by)
+        return value if run.status == "complete" else None
 
-    runs.sort(key=_sort_key, reverse=(sort_dir == "desc"))
+    ranked = [run for run in runs if _metric(run) is not None]
+    ranked.sort(key=lambda run: cast(float, _metric(run)), reverse=sort_dir == "desc")
+    last = [run for run in runs if _metric(run) is None]
+    with_sharpe = [
+        run for run in runs if run.status == "complete" and run.sharpe is not None
+    ]
+    best = max(with_sharpe, key=lambda run: cast(float, run.sharpe), default=None)
 
     return SweepResultResponse(
         sweep_id=data["sweep_id"],
@@ -193,7 +193,8 @@ def _result_to_response(
         n_complete=data.get("n_complete", 0),
         n_failed=data.get("n_failed", 0),
         computation_date=data.get("computation_date", ""),
-        runs=runs,
+        runs=ranked + last,
+        best_run_id=None if best is None else best.run_id,
         git_sha=data.get("git_sha", "unknown"),
         dirty_flag=bool(data.get("dirty_flag", False)),
         package_versions=data.get("package_versions") or {},

@@ -31,8 +31,14 @@ const wtiSnapshot: AssetSnapshotWithLabel = {
     asset: 'wti',
     front_price: 78.2,
     points: [
-      { ticker: 'CLQ26', close: 78.2, days_to_delivery: 30, data_date: '2026-07-17' },
-      { ticker: 'CLU26', close: 79.1, days_to_delivery: 61, data_date: '2026-07-17' },
+      { ticker: 'CLQ26', close: 78.2, vs_front: 0, days_to_delivery: 30, data_date: '2026-07-17' },
+      {
+        ticker: 'CLU26',
+        close: 79.1,
+        vs_front: 0.0115,
+        days_to_delivery: 61,
+        data_date: '2026-07-17',
+      },
     ],
   },
 }
@@ -83,5 +89,21 @@ describe('CurveComparisonChart', () => {
     }
     expect(option.xAxis.min).toBeUndefined()
     expect(option.series[0].data[0]).toEqual([-23, 0])
+  })
+
+  // Input: vs_front of 0.0115 for the second WTI contract. The chart draws what the server sent and
+  // writes the fraction as percent.
+  it('draws the distance to the front that the server sent', () => {
+    mockChartInstance.setOption.mockClear()
+    render(<CurveComparisonChart snapshots={[wtiSnapshot]} />, { wrapper: Wrapper })
+    const option = mockChartInstance.setOption.mock.calls.at(-1)![0] as {
+      yAxis: { axisLabel: { formatter: (value: number) => string } }
+      series: { data: number[][] }[]
+    }
+    expect(option.series[0].data).toEqual([
+      [30, 0],
+      [61, 0.0115],
+    ])
+    expect(option.yAxis.axisLabel.formatter(0.0115)).toBe('+1.15%')
   })
 })

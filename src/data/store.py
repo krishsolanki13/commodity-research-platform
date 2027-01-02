@@ -63,6 +63,11 @@ class DataStore(ABC):
         """Return True if processed data exists for the given asset."""
 
 
+def price_file(config: Config, asset: str) -> Path:
+    """Return the path of the processed price file of an asset."""
+    return Path(config.paths["processed_data"]) / "continuous" / f"{asset}.parquet"
+
+
 class ParquetStore(DataStore):
     """Stores and retrieves normalised OHLCV data as Parquet files.
 
@@ -160,8 +165,4 @@ class ParquetStore(DataStore):
 
     def _get_path(self, asset: str) -> Path:
         """Return the full filesystem Path for the asset's Parquet file."""
-        return (
-            Path(self._config.paths["processed_data"])
-            / "continuous"
-            / f"{asset}.parquet"
-        )
+        return price_file(self._config, asset)

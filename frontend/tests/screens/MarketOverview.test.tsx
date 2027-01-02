@@ -32,6 +32,15 @@ describe('MarketOverviewScreen', () => {
     expect(screen.getByText('Natural Gas')).toBeInTheDocument()
   })
 
+  // Input: prices to 6 July 2026 and files written at 08:00 UTC. Before, the card held the moment
+  // the browser loaded the page.
+  it('shows the dates of the data, not of the page', async () => {
+    render(<MarketOverviewScreen />, { wrapper: Wrapper })
+    expect(await screen.findByText('2026-07-06 08:00 UTC')).toBeInTheDocument()
+    expect(screen.getByText('PRICES TO', { selector: 'span, p, div' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Reload from disk' })).toBeInTheDocument()
+  })
+
   it('renders loading state before data arrives', () => {
     render(<MarketOverviewScreen />, { wrapper: Wrapper })
     // Something renders immediately (shell/skeleton) before data

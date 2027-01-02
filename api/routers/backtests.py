@@ -87,6 +87,8 @@ def _api_eval_to_core(
         ic_rolling_window=se.evaluation_window,
         evaluation_start=datetime.date.fromisoformat(se.window.first_bar),
         evaluation_end=datetime.date.fromisoformat(se.window.last_bar),
+        n_obs=se.n_obs,
+        ic_se=se.ic_se,
     )
 
 

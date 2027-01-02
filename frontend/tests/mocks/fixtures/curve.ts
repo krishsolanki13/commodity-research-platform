@@ -16,10 +16,28 @@ export const goldCurveSnapshotFixture = {
   basis: -95.9,
   basis_pct: -0.0416,
   points: [
-    { ticker: 'GCZ25', close: 2400.5, days_to_delivery: 165, data_date: '2026-07-15' },
-    { ticker: 'GCG26', close: 2418.3, days_to_delivery: 226, data_date: '2026-07-15' },
-    { ticker: 'GCJ26', close: 2434.1, days_to_delivery: 286, data_date: '2026-07-15' },
-    { ticker: 'GCM26', close: 2450.2, days_to_delivery: 347, data_date: '2026-07-15' },
+    { ticker: 'GCZ25', close: 2400.5, vs_front: 0, days_to_delivery: 165, data_date: '2026-07-15' },
+    {
+      ticker: 'GCG26',
+      close: 2418.3,
+      vs_front: 0.0074,
+      days_to_delivery: 226,
+      data_date: '2026-07-15',
+    },
+    {
+      ticker: 'GCJ26',
+      close: 2434.1,
+      vs_front: 0.014,
+      days_to_delivery: 286,
+      data_date: '2026-07-15',
+    },
+    {
+      ticker: 'GCM26',
+      close: 2450.2,
+      vs_front: 0.0207,
+      days_to_delivery: 347,
+      data_date: '2026-07-15',
+    },
   ],
 }
 

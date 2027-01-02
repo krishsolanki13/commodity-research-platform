@@ -94,8 +94,8 @@ function AssetSharpeBarChartInner({ assetMetrics, assets, theme }: AssetSharpeBa
           }
           const name = p?.name ?? ''
           const raw = typeof p?.value === 'object' && p?.value != null ? p.value.value : p?.value
-          const value = Number(raw ?? 0)
-          return `${name}<br/>${p?.marker ?? ''}Sharpe: ${value.toFixed(3)}`
+          const shown = raw == null ? '\u2014' : Number(raw).toFixed(3)
+          return `${name}<br/>${p?.marker ?? ''}Sharpe: ${shown}`
         },
       },
       series: [
@@ -104,7 +104,7 @@ function AssetSharpeBarChartInner({ assetMetrics, assets, theme }: AssetSharpeBa
           data: assets.map((a) => {
             const v = assetMetrics[a]?.['sharpe'] ?? null
             return {
-              value: v ?? 0,
+              value: v ?? null, // no bar without a value
               itemStyle: {
                 color: (v ?? 0) >= 0 ? theme.gainFill : theme.lossFill,
                 borderColor: (v ?? 0) >= 0 ? theme.gain : theme.loss,

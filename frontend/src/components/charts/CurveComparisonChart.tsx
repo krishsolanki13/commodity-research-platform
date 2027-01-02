@@ -4,6 +4,7 @@ import type { ApiClientError } from '@/api/client'
 import type { components } from '@/api/schema'
 import { ChartFrame, useChartFrame } from '@/components/charts/ChartFrame'
 import { useChartTheme, type EChartsTheme } from '@/lib/chart-theme'
+import { percent } from '@/lib/fmt'
 import type { ECharts } from '@/lib/echarts-setup'
 import { echarts } from '@/lib/echarts-setup'
 
@@ -24,12 +25,11 @@ interface CurveComparisonChartInnerProps {
   theme: EChartsTheme
 }
 
-function normalizeToFrontPct(
-  points: CurvePointResponse[],
-  frontPrice: number | null
-): [number, number][] {
-  if (!frontPrice || frontPrice <= 0) return []
-  return points.map((point) => [point.days_to_delivery, (point.close / frontPrice - 1) * 100])
+/** Days to delivery and the price against the front contract, for the points that have one. */
+function versusFront(points: CurvePointResponse[]): [number, number][] {
+  return points.flatMap((point) =>
+    point.vs_front === null ? [] : [[point.days_to_delivery, point.vs_front] as [number, number]]
+  )
 }
 
 function CurveComparisonChartInner({ snapshots, theme }: CurveComparisonChartInnerProps) {
@@ -47,7 +47,7 @@ function CurveComparisonChartInner({ snapshots, theme }: CurveComparisonChartInn
     const series = snapshots.map((snapshot, index) => ({
       type: 'line' as const,
       name: snapshot.label,
-      data: normalizeToFrontPct(snapshot.snapshot.points, snapshot.snapshot.front_price),
+      data: versusFront(snapshot.snapshot.points),
       color: theme.seriesPalette[index % 6],
       lineStyle: {
         color: theme.seriesPalette[index % 6],
@@ -108,7 +108,7 @@ function CurveComparisonChartInner({ snapshots, theme }: CurveComparisonChartInn
           color: theme.secondaryText,
           fontFamily: theme.monoFont,
           fontSize: 11,
-          formatter: (value: number) => `${value >= 0 ? '+' : ''}${value.toFixed(2)}%`,
+          formatter: (value: number) => percent(value),
         },
         splitLine: { lineStyle: { color: theme.gridlineColor } },
       },
@@ -131,10 +131,8 @@ function CurveComparisonChartInner({ snapshots, theme }: CurveComparisonChartInn
           fontSize: theme.tooltip.textStyle.fontSize,
         },
         formatter: (params: { seriesName: string; value: [number, number] }) => {
-          const [days, normalized] = params.value
-          return `${params.seriesName}<br/>${days}d: ${
-            normalized >= 0 ? '+' : ''
-          }${normalized.toFixed(2)}%`
+          const [days, versus] = params.value
+          return `${params.seriesName}<br/>${days}d: ${percent(versus)}`
         },
       },
       dataZoom: [{ type: 'inside', xAxisIndex: 0 }],

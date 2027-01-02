@@ -1,6 +1,6 @@
-import { useMemo } from 'react'
-import { useAssetOhlcv } from '@/api/hooks/useAssetOhlcv'
+import { useReturnDistribution } from '@/api/hooks/useReturnDistribution'
 import { ReturnHistogram } from '@/components/charts/ReturnHistogram'
+import { percent } from '@/lib/fmt'
 
 interface AssetDistributionPanelProps {
   asset: string
@@ -9,32 +9,24 @@ interface AssetDistributionPanelProps {
 }
 
 export function AssetDistributionPanel({ asset, fromDate, toDate }: AssetDistributionPanelProps) {
-  const { data: ohlcv, isLoading } = useAssetOhlcv(asset, {
-    from_date: fromDate,
-    to_date: toDate,
-    downsample: 'view',
-  })
-
-  const logReturns = useMemo(() => {
-    const closes = ohlcv?.data.columns.close ?? []
-    const returns: number[] = []
-    for (let i = 1; i < closes.length; i++) {
-      const prev = closes[i - 1]
-      const curr = closes[i]
-      if (prev !== null && curr !== null && prev > 0) {
-        returns.push(Math.log(curr / prev))
-      }
-    }
-    return returns
-  }, [ohlcv])
+  const { data, isLoading, error } = useReturnDistribution(asset, fromDate, toDate)
 
   return (
-    <ReturnHistogram
-      values={logReturns}
-      markers={['mean', 'median']}
-      height={250}
-      title="Return Distribution"
-      loading={isLoading}
-    />
+    <div className="flex flex-col gap-2">
+      <ReturnHistogram
+        distribution={data ?? null}
+        height={250}
+        title="Return Distribution"
+        loading={isLoading}
+        error={error}
+      />
+      {data && data.mean !== null && data.median !== null && (
+        <p className="font-mono text-xs text-text-secondary">
+          {data.n.toLocaleString('en-US')} daily returns. Mean {percent(data.mean, { decimals: 3 })}
+          , median {percent(data.median, { decimals: 3 })}. The first and the last bar reach to the
+          smallest and the largest return.
+        </p>
+      )}
+    </div>
   )
 }

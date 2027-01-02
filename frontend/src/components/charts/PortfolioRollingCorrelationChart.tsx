@@ -188,7 +188,8 @@ function PortfolioRollingCorrelationChartInner({
           const date = Number.isFinite(axisMs) ? fmtDate(axisMs) : String(axisRaw ?? '')
           const lines = items.map((p) => {
             const raw = Array.isArray(p.value) ? p.value[1] : p.value
-            return `${p.marker ?? ''}${p.seriesName}: ${Number(raw ?? 0).toFixed(3)}`
+            const shown = raw == null ? '\u2014' : Number(raw).toFixed(3)
+            return `${p.marker ?? ''}${p.seriesName}: ${shown}`
           })
           return [date, ...lines].join('<br/>')
         },

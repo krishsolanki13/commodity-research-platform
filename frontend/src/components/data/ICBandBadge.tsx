@@ -1,10 +1,13 @@
 import { fmt } from '@/lib/fmt'
 import { cn } from '@/lib/cn'
+import { icUncertainty, NOT_DISTINGUISHABLE } from '@/lib/evidence'
 
 type ICBand = 'strong' | 'weak' | 'noise'
 
 interface ICBandBadgeProps {
   ic: number | null | undefined
+  /** Standard error of the IC; absent on older runs. */
+  se?: number | null
   className?: string
 }
 
@@ -29,7 +32,8 @@ const BAND_BG: Record<ICBand, string> = {
   noise: 'rgba(124, 138, 156, 0.15)',
 }
 
-export function ICBandBadge({ ic, className }: ICBandBadgeProps) {
+export function ICBandBadge({ ic, se, className }: ICBandBadgeProps) {
+  const uncertainty = icUncertainty(ic, se)
   const band = getBand(ic)
   const color = BAND_COLOR[band]
   const bg = BAND_BG[band]
@@ -39,8 +43,15 @@ export function ICBandBadge({ ic, className }: ICBandBadgeProps) {
     <span
       className={cn('px-1.5 py-0.5 rounded-sm font-mono text-xs', className)}
       style={{ backgroundColor: bg, color }}
+      title={uncertainty?.nearZero ? `IC ${NOT_DISTINGUISHABLE}` : undefined}
     >
       {label}
+      {uncertainty && (
+        <span className="block text-text-secondary">
+          {uncertainty.text}
+          {uncertainty.nearZero && ', near 0'}
+        </span>
+      )}
     </span>
   )
 }

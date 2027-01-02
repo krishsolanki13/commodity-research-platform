@@ -24,6 +24,8 @@ import { Button } from '@/ui/button'
 import { NumberInput } from '@/ui/NumberInput'
 
 interface RunValidationTabProps {
+  /** The run to validate. The server takes its sizing, costs, capital and period. */
+  runId: string | null
   // Passed from RunDetail — avoids duplicate fetch of run metadata
   // run.asset, run.strategy (NOT run.strategy_name — F16 confirmed), run.params
   asset: string | null
@@ -31,7 +33,12 @@ interface RunValidationTabProps {
   parameters: Record<string, unknown> | null
 }
 
-export function RunValidationTab({ asset, strategyName, parameters }: RunValidationTabProps) {
+export function RunValidationTab({
+  runId,
+  asset,
+  strategyName,
+  parameters,
+}: RunValidationTabProps) {
   const [validationId, setValidationId] = useState<string | null>(null)
   const [mode, setMode] = useState<ValidationMode>('optimise')
   const [nSplits, setNSplits] = useState(5)
@@ -42,10 +49,11 @@ export function RunValidationTab({ asset, strategyName, parameters }: RunValidat
   const { data: report } = useValidationReport(status?.status === 'complete' ? validationId : null)
 
   const isPolling = status?.status === 'queued' || status?.status === 'running'
-  const canLaunch = !!asset && !!strategyName && !!parameters && !launch.isPending && !validationId
+  const canLaunch =
+    !!runId && !!asset && !!strategyName && !!parameters && !launch.isPending && !validationId
 
   function handleLaunch() {
-    if (!asset || !strategyName || !parameters) return
+    if (!runId || !asset || !strategyName || !parameters) return
     launch.mutate(
       {
         asset,
@@ -55,6 +63,7 @@ export function RunValidationTab({ asset, strategyName, parameters }: RunValidat
         embargo_bars: embargoBars,
         mode,
         grid: null,
+        run_id: runId,
       },
       {
         onSuccess: (data) => setValidationId(data.validation_run_id),
@@ -158,6 +167,10 @@ export function RunValidationTab({ asset, strategyName, parameters }: RunValidat
               </Button>
               <RequestError error={launch.error} />
               <p className="text-xs text-text-secondary">{MODE_TEXT[mode]}</p>
+              <p className="text-xs text-text-secondary">
+                It trades as this run did: the same sizing, costs, capital and period. The report
+                states them.
+              </p>
             </div>
           </Panel>
         </div>

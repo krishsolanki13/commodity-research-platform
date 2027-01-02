@@ -184,7 +184,7 @@ export function RunTable({
       cell: (info) => {
         const v = info.getValue()
         if (v === null) return <span className="text-text-secondary">—</span>
-        return <ICBandBadge ic={v} />
+        return <ICBandBadge ic={v} se={info.row.original.ic_se} />
       },
     }),
     colHelper.accessor('n_trades', {

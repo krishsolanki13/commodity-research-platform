@@ -192,6 +192,9 @@ async def get_curve_snapshot(
         CurvePointResponse(
             ticker=cp.metadata.ticker,
             close=cp.close,
+            vs_front=(
+                cp.close / curve.front_price - 1.0 if curve.front_price > 0 else None
+            ),
             days_to_delivery=cp.days_to_delivery,
             data_date=str(cp.data_date),
         )

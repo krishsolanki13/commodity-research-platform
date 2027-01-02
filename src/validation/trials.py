@@ -36,6 +36,7 @@ from src.signal.entry_rules import (
 )
 from src.signal.parameters import complete_params
 from src.signal.position import PositionSignalConstructor
+from src.validation.basis import DEFAULT_CAPITAL_USD
 from src.validation.inference import (
     effective_trials,
     probabilistic_sharpe_ratio,
@@ -759,30 +760,22 @@ def backtest_returns(
     config: Any,
     sizer: Any | None = None,
     threshold: Any = None,
+    initial_capital: float = DEFAULT_CAPITAL_USD,
 ) -> tuple[pd.Series, pd.Series]:
     """Run one configuration and return its daily returns and position series."""
     signal_name, positions = position_signal(
         asset, strategy_name, params, ohlcv, config, threshold
     )
 
-    if sizer is not None:
-        backtester = VectorizedBacktester(
-            asset=asset,
-            strategy_name=strategy_name,
-            signal_name=signal_name,
-            config=config,
-            parameters=dict(params),
-            sizer=sizer,
-        )
-    else:
-        backtester = VectorizedBacktester(
-            asset=asset,
-            strategy_name=strategy_name,
-            signal_name=signal_name,
-            config=config,
-            parameters=dict(params),
-        )
-
+    backtester = VectorizedBacktester(
+        asset=asset,
+        strategy_name=strategy_name,
+        signal_name=signal_name,
+        config=config,
+        parameters=dict(params),
+        initial_capital_usd=initial_capital,
+        sizer=sizer,
+    )
     result = backtester.run(positions, ohlcv)
     returns = result.equity_curve.pct_change().dropna()
     return returns, positions
@@ -859,6 +852,7 @@ def evaluate_trials(
     n_runs_raw: int = 0,
     sizer: Any | None = None,
     annual_factor: float = 252.0,
+    initial_capital: float = DEFAULT_CAPITAL_USD,
 ) -> TrialSet:
     """Evaluate every configuration plus the tested one into a trial set."""
     tested_key = config_key(tested_params)
@@ -908,6 +902,7 @@ def evaluate_trials(
                 config,
                 sizer=sizer,
                 threshold=trial_threshold,
+                initial_capital=initial_capital,
             )
         except Exception as exc:  # noqa: BLE001
             if trial.key == tested_key:

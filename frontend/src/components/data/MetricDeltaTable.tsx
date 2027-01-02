@@ -1,6 +1,7 @@
 import type { components } from '@/api/schema'
 import { cn } from '@/lib/cn'
 import { fmt } from '@/lib/fmt'
+import { runLabels } from '@/lib/run-label'
 
 type CompareRunSummary = components['schemas']['CompareRunSummary']
 
@@ -68,22 +69,16 @@ function formatDelta(format: MetricRowDef['format'], delta: number): string {
 interface MetricDeltaTableProps {
   runs: CompareRunSummary[]
   metrics?: MetricRowDef[]
-  baseRunId?: string
   className?: string
 }
 
-function columnName(run: CompareRunSummary): string {
-  return `${run.asset.toUpperCase()} \u00b7 ${run.strategy}`
-}
-
+/** The metrics of each run and, under them, the difference to the first run from the server. */
 export function MetricDeltaTable({
   runs,
   metrics = DEFAULT_METRICS,
-  baseRunId,
   className,
 }: MetricDeltaTableProps) {
-  const resolvedBaseId = baseRunId ?? runs[0]?.run_id
-  const baseRun = runs.find((r) => r.run_id === resolvedBaseId) ?? runs[0]
+  const labels = runLabels(runs)
 
   return (
     <div className={cn('overflow-hidden rounded border border-border-default', className)}>
@@ -94,7 +89,7 @@ export function MetricDeltaTable({
               METRIC
             </th>
             {runs.map((run) => {
-              const label = columnName(run)
+              const label = labels.get(run.run_id)
               return (
                 <th
                   key={run.run_id}
@@ -110,16 +105,9 @@ export function MetricDeltaTable({
           {metrics.map((metric) => (
             <tr key={metric.key} className="border-b border-border-default">
               <td className="px-3 py-2 text-xs text-text-secondary">{metric.label}</td>
-              {runs.map((run) => {
-                const raw = run.metrics[metric.key]
-                const value = raw === undefined ? null : raw
-                const isBase = run.run_id === resolvedBaseId
-                const baseRaw = baseRun?.metrics[metric.key]
-                const baseValue = baseRaw === undefined ? null : baseRaw
-                let delta: number | null = null
-                if (!isBase && value !== null && baseValue !== null) {
-                  delta = value - baseValue
-                }
+              {runs.map((run, i) => {
+                const value = run.metrics[metric.key] ?? null
+                const delta = i === 0 ? null : (run.metrics_vs_first[metric.key] ?? null)
 
                 return (
                   <td key={run.run_id} className="px-3 py-2 text-right font-mono">

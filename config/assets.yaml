@@ -46,7 +46,7 @@ brent:
   ticker_continuous: "BZ=F"
   contract_root: "BZ"
   exchange_suffix: "NYM"
-  exchange: "ICE"
+  exchange: "NYMEX"
   currency: "USD"
   unit: "barrel"
   contract_multiplier: 1000

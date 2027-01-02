@@ -1,25 +1,8 @@
 import { useDataQC } from '@/api/hooks'
+import { DATA_HEALTH } from '@/lib/data-health'
 
 interface DataQCPanelProps {
   asset: string | null
-}
-
-const HEALTH_CONFIG: Record<string, { label: string; dotClass: string; textClass: string }> = {
-  ok: {
-    label: 'Healthy',
-    dotClass: 'bg-gain',
-    textClass: 'text-gain',
-  },
-  warn: {
-    label: 'Warning',
-    dotClass: 'bg-warn',
-    textClass: 'text-warn',
-  },
-  crit: {
-    label: 'Critical',
-    dotClass: 'bg-loss',
-    textClass: 'text-loss',
-  },
 }
 
 export function DataQCPanel({ asset }: DataQCPanelProps) {
@@ -39,43 +22,37 @@ export function DataQCPanel({ asset }: DataQCPanelProps) {
     )
   }
 
-  const health = HEALTH_CONFIG[qc.data_health] ?? HEALTH_CONFIG['warn']
+  const health = DATA_HEALTH[qc.data_health]
+  const counts = [
+    { label: 'DUPLICATE DATES', value: qc.duplicate_dates, flagged: true },
+    { label: 'HIGH UNDER LOW', value: qc.ohlc_violations, flagged: true },
+    { label: 'MOVES OVER 15% A DAY', value: qc.large_gap_flags, flagged: true },
+    { label: 'CLOSE OUTSIDE RANGE', value: qc.close_outside_range, flagged: false },
+    { label: 'ZERO VOLUME DAYS', value: qc.zero_volume_days, flagged: false },
+  ]
 
   return (
     <div className="space-y-3">
       {/* Health badge row */}
       <div className="flex items-center gap-2">
-        <span className={`inline-block h-2 w-2 rounded-full ${health.dotClass}`} />
-        <span className={`text-xs font-medium ${health.textClass}`}>{health.label}</span>
+        <span
+          className="inline-block h-2 w-2 rounded-full"
+          style={{ backgroundColor: health.color }}
+        />
+        <span className="text-xs font-medium text-text-primary">{health.label}</span>
         <span className="text-xs text-text-secondary">
-          {qc.bar_count?.toLocaleString() ?? '—'} bars · {qc.from_date ?? '—'} → {qc.to_date ?? '—'}
+          {`${qc.bar_count.toLocaleString('en-US')} bars \u00b7 ${qc.from_date || '\u2014'} \u2192 ${qc.to_date || '\u2014'}`}
         </span>
       </div>
 
       {/* Metrics grid */}
-      <div className="grid grid-cols-3 gap-3">
-        {[
-          {
-            label: 'OHLC VIOLATIONS',
-            value: String(qc.ohlc_violations ?? 0),
-            alert: (qc.ohlc_violations ?? 0) > 0,
-          },
-          {
-            label: 'ZERO VOLUME DAYS',
-            value: String(qc.zero_volume_days ?? 0),
-            alert: false,
-          },
-          {
-            label: 'LARGE GAP FLAGS',
-            value: String(qc.large_gap_flags ?? 0),
-            alert: (qc.large_gap_flags ?? 0) > 0,
-          },
-        ].map(({ label, value, alert }) => (
+      <div className="grid grid-cols-5 gap-3">
+        {counts.map(({ label, value, flagged }) => (
           <div key={label} className="rounded border border-border-default bg-bg-panel p-3">
             <p className="text-xs uppercase tracking-wider text-text-secondary">{label}</p>
             <p
               className={`mt-1 font-mono text-sm font-medium ${
-                alert ? 'text-warn' : 'text-text-primary'
+                flagged && value > 0 ? 'text-warn' : 'text-text-primary'
               }`}
             >
               {value}
@@ -84,23 +61,32 @@ export function DataQCPanel({ asset }: DataQCPanelProps) {
         ))}
       </div>
 
-      {/* Anomalies */}
-      {qc.anomalies && qc.anomalies.length > 0 && (
+      {qc.anomalies.length > 0 && (
         <div className="border-warn/30 bg-warn/5 space-y-1 rounded border p-3">
           <p className="text-xs font-medium uppercase tracking-wider text-warn">Anomalies</p>
-          {qc.anomalies.map((anomaly, i) => (
-            <p key={i} className="font-mono text-xs text-text-secondary">
+          {qc.anomalies.map((anomaly) => (
+            <p key={anomaly} className="font-mono text-xs text-text-secondary">
               · {anomaly}
             </p>
           ))}
         </div>
       )}
 
-      {(qc.ohlc_violations ?? 0) > 0 && (
+      {qc.notes.length > 0 && (
+        <div className="space-y-1 rounded border border-border-default p-3">
+          <p className="text-xs font-medium uppercase tracking-wider text-text-secondary">Notes</p>
+          {qc.notes.map((note) => (
+            <p key={note} className="font-mono text-xs text-text-secondary">
+              {`\u00b7 ${note}`}
+            </p>
+          ))}
+        </div>
+      )}
+
+      {qc.close_outside_range > 0 && (
         <p className="text-xs leading-relaxed text-text-secondary">
-          Note: OHLC constraint flags are expected for Yahoo Finance continuous futures series —
-          settlement prices are volume-weighted averages and may fall outside the intraday High/Low
-          range (ADR-001 §3.1.4).
+          A settlement price is a volume-weighted average and can lie outside the traded high and
+          low of its day (ADR-001 section 3.1.4). It does not lower the health of the data.
         </p>
       )}
     </div>

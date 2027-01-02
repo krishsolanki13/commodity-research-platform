@@ -7,10 +7,12 @@ from typing import Any, Literal
 
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Query
 from fastapi.encoders import jsonable_encoder
+from pydantic import ValidationError
 
 from api.curve_coverage import raise_if_insufficient_curve_coverage
 from api.exceptions import ApiError
 from api.models import (
+    DateWindow,
     DecayEntry,
     EvaluationWindowUsed,
     ParamSpec,
@@ -100,8 +102,9 @@ def _load_strategy_catalog() -> list[StrategyMeta]:
             name="momentum",
             display_name="Momentum",
             description=(
-                "Long when z-scored momentum is positive, short when negative. "
-                "Cross-sectional momentum adapted for single-asset use."
+                "Time-series momentum: the return over the lookback as a z-score "
+                "against the market's own past. Opens long above 0.5 and short "
+                "below -0.5, and closes at 0."
             ),
             params_schema=[
                 ParamSpec(
@@ -236,8 +239,8 @@ def _load_strategy_catalog() -> list[StrategyMeta]:
             name="wti_brent_spread",
             display_name="WTI-Brent Spread",
             description=(
-                "Mean-reversion signal based on the WTI-Brent crude oil spread z-score. "
-                "Long WTI when spread is narrow (WTI cheap); short WTI when wide. "
+                "Mean-reversion signal on the z-score of the WTI-Brent spread. "
+                "Long WTI when WTI is cheap against Brent, short WTI when it is dear. "
                 "Requires asset='wti'. Single-asset approximation of a spread trade."
             ),
             params_schema=[
@@ -486,14 +489,16 @@ def _evaluate_signal_sync(request: SignalEvaluateRequest) -> SignalEvaluateRespo
 
     from src.signal.evaluation import SignalEvaluator  # noqa: PLC0415
 
-    ohlcv, raw_signal, _ = _run_signal_pipeline(
+    ohlcv, raw_signal, pos_signal = _run_signal_pipeline(
         request.asset,
         request.strategy,
         request.params,
         request.from_date,
         request.to_date,
     )
-    evaluation = SignalEvaluator(asset=request.asset).evaluate(raw_signal, ohlcv)
+    evaluation = SignalEvaluator(asset=request.asset).evaluate(
+        raw_signal, ohlcv, pos_signal
+    )
 
     decay = [
         DecayEntry(horizon=h, ic=evaluation.ic_decay.get(h))
@@ -525,6 +530,8 @@ def _evaluate_signal_sync(request: SignalEvaluateRequest) -> SignalEvaluateRespo
             first_bar=ohlcv.index[0].date().isoformat(),
             last_bar=ohlcv.index[-1].date().isoformat(),
         ),
+        n_obs=evaluation.n_obs,
+        ic_se=evaluation.ic_se,
     )
 
     return SignalEvaluateResponse(
@@ -659,6 +666,8 @@ async def get_rolling_ic(
     strategy: str,
     params: str = "{}",
     window: int = Query(default=63, ge=10, le=252),
+    from_date: str | None = Query(default=None),
+    to_date: str | None = Query(default=None),
 ) -> RollingICResponse:
     """Rolling IC: Pearson(RawSignal, forward_return) over a rolling window.
 
@@ -667,6 +676,8 @@ async def get_rolling_ic(
       strategy: Strategy name (e.g. 'ema_crossover')
       params:   JSON-encoded parameter dict
       window:   Rolling window in bars (default 63, min 10, max 252)
+      from_date, to_date: period of the prices the signal is built on, as in an
+                evaluation of that period; absent = the whole history
 
     Returns RollingICResponse with ColumnarSeries (epoch-ms index,
     rolling_ic column). Null for first window-1 bars.
@@ -674,7 +685,15 @@ async def get_rolling_ic(
     """
     import json as _json  # noqa: PLC0415
 
-    from src.signal.evaluation import SignalEvaluator  # noqa: PLC0415
+    from src.signal.evaluation import (  # noqa: PLC0415
+        SignalEvaluator,
+        ic_standard_error,
+    )
+
+    try:
+        period = DateWindow(from_date=from_date, to_date=to_date)
+    except ValidationError as exc:
+        raise HTTPException(status_code=422, detail=exc.errors()[0]["msg"]) from exc
 
     try:
         parameters = _json.loads(params)
@@ -689,6 +708,8 @@ async def get_rolling_ic(
         rolling_ic_series = evaluator.compute_rolling_ic(
             strategy_name=strategy,
             parameters=parameters,
+            start=_parse_date(period.from_date),
+            end=_parse_date(period.to_date),
         )
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -705,5 +726,8 @@ async def get_rolling_ic(
         strategy_name=strategy,
         parameters=parameters,
         window=window,
+        from_date=period.from_date,
+        to_date=period.to_date,
+        ic_se=ic_standard_error(window),
         data=columnar,
     )

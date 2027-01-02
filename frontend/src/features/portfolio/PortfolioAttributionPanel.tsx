@@ -50,7 +50,7 @@ export function PortfolioAttributionPanel({
           <AssetAttributionTable
             absolutePnlByAsset={summary?.absolute_pnl_by_asset ?? {}}
             assets={assets}
-            initialCapitalPerAsset={summary?.initial_capital_per_asset ?? 1_000_000}
+            pnlPctByAsset={summary?.pnl_pct_by_asset ?? {}}
             loading={loading}
           />
         </div>

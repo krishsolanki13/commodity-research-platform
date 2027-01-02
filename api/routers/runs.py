@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any, Literal, cast
 
@@ -90,6 +91,20 @@ def _trade_direction(val: object) -> Literal["long", "short"]:
     return "long"
 
 
+_ROLLING_SERIES = ("rolling_sharpe_63", "rolling_drawdown")
+
+
+def _load_run_series(run_dir: Path, name: str) -> pd.Series:
+    """Load a stored series, or compute a rolling one from the stored ones."""
+    if name not in _ROLLING_SERIES:
+        return _load_parquet_series(run_dir, name)
+    from src.performance.rolling import rolling_series  # noqa: PLC0415
+
+    pnl = _load_parquet_series(run_dir, "pnl")
+    equity = _load_parquet_series(run_dir, "equity_curve")
+    return rolling_series(pnl, equity)[name]
+
+
 def _load_parquet_series(run_dir: Path, name: str) -> pd.Series:
     """Load a single-column parquet artifact as a Series."""
     parquet_map = {
@@ -102,7 +117,8 @@ def _load_parquet_series(run_dir: Path, name: str) -> pd.Series:
         raise ApiError(
             code="INVALID_SERIES_NAME",
             message=(
-                f"Series '{name}' is not valid. Use: equity_curve, pnl, positions."
+                f"Series '{name}' is not valid. Use: equity_curve, pnl, positions, "
+                f"{', '.join(_ROLLING_SERIES)}."
             ),
             status=400,
         )
@@ -150,6 +166,16 @@ def _list_all_runs(
         )
 
     return results
+
+
+def _stored_ic_se(row: dict[str, Any]) -> float | None:
+    """Read the standard error of the IC from the metrics kept in the index."""
+    try:
+        signal = json.loads(row.get("metrics_json") or "{}").get("signal_metrics")
+        value = (signal or {}).get("ic_se")
+        return None if value is None else float(value)
+    except (TypeError, ValueError):
+        return None
 
 
 def _build_provenance(params: dict[str, Any]) -> ProvenanceInfo:
@@ -203,6 +229,7 @@ def list_runs(
                 win_rate=r.get("win_rate"),
                 n_trades=int(n_trades) if n_trades is not None else None,
                 ic=r.get("ic"),
+                ic_se=_stored_ic_se(r),
                 ic_band=r.get("ic_band"),
                 executed_at=r.get("executed_at") or r["run_id"],
             )
@@ -258,7 +285,12 @@ def get_run_detail(run_id: str) -> RunDetailResponse:
 
 @router.get("/{run_id}/series/{name}", response_model=SeriesResponse)
 def get_run_series(run_id: str, name: str) -> SeriesResponse:
-    """Return one time series artifact (equity_curve, pnl, positions)."""
+    """Return one series of a run.
+
+    equity_curve, pnl and positions are stored. rolling_sharpe_63 and
+    rolling_drawdown are computed from them on every bar; the drawdown is the one
+    from the highest equity so far, not of a window.
+    """
     artifact_id = state.get_artifact_id(run_id) or run_id
     run_dir = _runs_dir() / artifact_id
     if not run_dir.exists():
@@ -267,7 +299,7 @@ def get_run_series(run_id: str, name: str) -> SeriesResponse:
             message=f"Run '{run_id}' not found.",
             status=404,
         )
-    series = _load_parquet_series(run_dir, name)
+    series = _load_run_series(run_dir, name)
     return SeriesResponse(
         run_id=artifact_id,
         name=name,  # type: ignore[arg-type]
@@ -283,7 +315,13 @@ def get_run_trades(
     direction: str | None = Query(None),
     force_closed: bool | None = Query(None),
 ) -> TradesPageResponse:
-    """Paginated trade log for a run."""
+    """Paginated trade log for a run.
+
+    stats covers every trade that passes the filters, whatever the page. Without
+    a filter it equals the trade metrics of the run.
+    """
+    from src.performance.metrics import trade_averages  # noqa: PLC0415
+
     artifact_id = state.get_artifact_id(run_id) or run_id
     run_dir = _runs_dir() / artifact_id
     if not run_dir.exists():
@@ -346,24 +384,30 @@ def get_run_trades(
             )
         )
 
-    metrics = _load_metrics(run_dir) or {}
-    stats = TradeStats(
-        n_trades=total,
-        avg_duration_bars=metrics.get("avg_trade_duration_bars"),
-        avg_win=metrics.get("avg_win"),
-        avg_loss=metrics.get("avg_loss"),
-        largest_win=metrics.get("largest_win"),
-        largest_loss=metrics.get("largest_loss"),
+    # The log of a run without trades has no columns
+    averages = trade_averages(
+        df["net_pnl"].tolist() if total else [],
+        df["duration_bars"].tolist() if total else [],
     )
-
     return TradesPageResponse(
         run_id=artifact_id,
         trades=trades,
         page=page,
         page_size=page_size,
         total=total,
-        stats=stats,
+        stats=TradeStats(**asdict(averages)),
     )
+
+
+def _difference(
+    metrics: dict[str, float | None], first: dict[str, float | None]
+) -> dict[str, float | None]:
+    """Return each metric minus that of the first run, None where one is missing."""
+    result: dict[str, float | None] = {}
+    for name in metrics.keys() | first.keys():
+        value, base = metrics.get(name), first.get(name)
+        result[name] = None if value is None or base is None else value - base
+    return result
 
 
 @router.post("/compare", response_model=CompareResponse)
@@ -392,6 +436,9 @@ def compare_runs(request: CompareRequest) -> CompareResponse:
                 strategy=params.get("strategy_name") or params.get("strategy", ""),
                 params=params,
                 metrics=metrics,
+                metrics_vs_first=_difference(
+                    metrics, summaries[0].metrics if summaries else metrics
+                ),
                 from_date=_param_date(params, start=True),
                 to_date=_param_date(params, start=False),
             )
@@ -420,9 +467,6 @@ def compare_runs(request: CompareRequest) -> CompareResponse:
                 AlignedRunSeries(
                     run_id=rid,
                     equity_normalized=series_to_columnar(normalized, "value"),
-                    rolling_sharpe_63=series_to_columnar(
-                        pd.Series(0.0, index=common_idx), "value"
-                    ),
                 )
             )
     else:

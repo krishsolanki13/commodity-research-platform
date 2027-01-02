@@ -53,10 +53,13 @@ describe('SweepResultsTable', () => {
     expect(screen.getByText(/slow_period=150/)).toBeInTheDocument()
   })
 
-  it('highlights row with highest Sharpe using bg-bg-selected', () => {
+  // Input: the run that the server names as the best one
+  it('highlights the best run of the sweep using bg-bg-selected', () => {
+    const best = mockRuns.find((run) => run.parameters.fast_period === 20)
     const { container } = render(
       <SweepResultsTable
         runs={mockRuns}
+        bestRunId={best?.run_id}
         sortBy="sharpe"
         sortDir="desc"
         onSort={() => {}}

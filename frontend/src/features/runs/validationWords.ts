@@ -1,5 +1,7 @@
 /** Words for a validation report. The report says which of the two questions it answers. */
 import { EM_DASH, NOT_RECORDED } from '@/lib/evidence'
+import { dec, fmt } from '@/lib/fmt'
+import { describeTargetVol } from '@/lib/sizing'
 import type { components } from '@/api/schema'
 
 export type ValidationReport = components['schemas']['ValidationReportResponse']
@@ -28,6 +30,37 @@ export const LAUNCH_LABEL: Record<ValidationMode, string> = {
 export const OUT_OF_SAMPLE_SCOPE =
   'Out-of-sample covers the choice among the grid points. The grid itself, and parameters ' +
   'outside it, were chosen by the user.'
+
+type Execution = NonNullable<ValidationReport['execution']>
+
+function sizingText(sizing: Execution['sizing']): string {
+  if (sizing.sizer === 'volatility_scaled') {
+    return `scaled by volatility, target ${describeTargetVol(Number(sizing.target_annual_vol))}`
+  }
+  return `fixed notional of ${fmt.fullUsd(Number(sizing.notional_usd))} a position`
+}
+
+const BASIS_TEXT: Record<Execution['source'], string> = {
+  run: 'Traded as the run was',
+  request: 'Traded as requested',
+  defaults: 'Traded with the platform defaults',
+}
+
+/** What a validation traded with, one line each. Reports from before this was recorded: one line. */
+export function executionLines(execution: ValidationReport['execution']): string[] {
+  if (!execution) return [`Sizing and costs: ${NOT_RECORDED}`]
+  const { commission_per_trade: commission, slippage_ticks: ticks } = execution
+  const lines = [
+    `${BASIS_TEXT[execution.source]}, ${execution.first_bar} to ${execution.last_bar}`,
+    `Sizing: ${sizingText(execution.sizing)}`,
+    `Costs: $${dec(commission, 2)} commission and ${ticks} tick${ticks === 1 ? '' : 's'} of ` +
+      `slippage a trade. Capital: ${fmt.fullUsd(execution.initial_capital_usd)}`,
+  ]
+  if (!execution.sizing_recorded) {
+    lines.push('This run did not record its sizing, so the default was used.')
+  }
+  return lines
+}
 
 /** Names of the two windows of a fold. */
 export function windowNames(report: ValidationReport): { train: string; test: string } {

@@ -7,13 +7,7 @@ import { EmptyState } from '@/components/layout/EmptyState'
 import { Panel } from '@/ui/Panel'
 import { ErrorState } from '@/components/layout/ErrorState'
 import { fmt } from '@/lib/fmt'
-import type { components } from '@/api/schema'
-
-type CompareRunSummary = components['schemas']['CompareRunSummary']
-
-export function buildLabel(run: Pick<CompareRunSummary, 'asset' | 'strategy'>): string {
-  return `${run.asset.toUpperCase()} · ${run.strategy}`
-}
+import { runLabels } from '@/lib/run-label'
 
 export function RunComparison() {
   const [searchParams, setSearchParams] = useSearchParams()
@@ -63,15 +57,14 @@ export function RunComparison() {
     )
   }
 
+  const labels = runLabels(data?.runs ?? [])
+  const nameOf = (runId: string) => labels.get(runId) ?? runId
   const alignedSeriesWithLabels =
-    data?.aligned_series.map((s) => {
-      const runMeta = data.runs.find((r) => r.run_id === s.run_id)
-      return {
-        runId: s.run_id,
-        label: runMeta ? buildLabel(runMeta) : s.run_id.slice(-16),
-        equityNormalized: s.equity_normalized,
-      }
-    }) ?? []
+    data?.aligned_series.map((s) => ({
+      runId: s.run_id,
+      label: nameOf(s.run_id),
+      equityNormalized: s.equity_normalized,
+    })) ?? []
 
   return (
     <div className="flex flex-col gap-6 p-6">
@@ -90,7 +83,7 @@ export function RunComparison() {
             key={id}
             className="flex items-center gap-1 rounded-full border border-border-strong bg-bg-raised px-3 py-1 font-mono text-xs"
           >
-            {id.slice(-16)}
+            <span title={id}>{nameOf(id)}</span>
             <button
               onClick={() => removeId(id)}
               aria-label="Remove from comparison"
@@ -136,7 +129,7 @@ export function RunComparison() {
       {/* Metric delta table */}
       {data && (
         <Panel title="Metric Comparison">
-          <MetricDeltaTable runs={data.runs} baseRunId={data.runs[0]?.run_id} />
+          <MetricDeltaTable runs={data.runs} />
         </Panel>
       )}
 

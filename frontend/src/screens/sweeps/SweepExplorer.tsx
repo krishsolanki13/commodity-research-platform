@@ -141,6 +141,7 @@ export function SweepExplorer() {
 
           <SweepResultsTable
             runs={results?.runs ?? []}
+            bestRunId={results?.best_run_id}
             sortBy={sortBy}
             sortDir={sortDir}
             onSort={handleSort}

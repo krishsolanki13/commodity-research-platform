@@ -2,7 +2,7 @@
 
 This page is the only location where BacktestResult.signal_evaluation is
 attached. VectorizedBacktester.run() always sets it to None. _run_full_pipeline()
-attaches the SignalEvaluation from Step 4 before calling PerformanceEngine.
+attaches the SignalEvaluation from Step 5 before calling PerformanceEngine.
 This satisfies ADR-007: IC evaluation as a precondition for backtesting.
 
 Consumes: Layers 0, 1, 2, 3, 4 via src/ functions. No computation in this file.
@@ -24,6 +24,7 @@ from src.data.loader import DataLoader
 from src.performance.report import PerformanceEngine
 from src.research.pipeline import FeaturePipeline
 from src.signal.evaluation import SignalEvaluator
+from src.signal.parameters import entry_rule_for
 from src.signal.position import PositionSignalConstructor
 
 st.set_page_config(page_title="Strategy Builder", layout="wide")
@@ -64,8 +65,8 @@ def _run_full_pipeline(
         Step 1: Load data                         (Layer 0)
         Step 2: Build feature frame               (Layer 1)
         Step 3: Generate raw signal               (Layer 2)
-        Step 4: Evaluate signal quality — IC gate (Layer 2 · ADR-007)
-        Step 5: Construct position signal         (Layer 2)
+        Step 4: Construct position signal         (Layer 2)
+        Step 5: Evaluate signal quality: IC gate (Layer 2, ADR-007)
         Step 6: Run backtest                      (Layer 3)
         Step 7: Attach signal evaluation          (orchestration)
         Step 8: Compute performance               (Layer 4)
@@ -83,13 +84,20 @@ def _run_full_pipeline(
     ff = FeaturePipeline(indicators).compute(ohlcv, asset=asset)
     raw_signal = signal_gen.generate(ff)
 
+    rule = entry_rule_for(strategy_name, params, config.strategies)
+    position_signal = PositionSignalConstructor().build(
+        raw_signal,
+        entry=rule.entry_long,
+        exit=rule.exit,
+        entry_short=rule.entry_short,
+    )
+
     try:
-        signal_evaluation = SignalEvaluator(asset).evaluate(raw_signal, ohlcv)
+        signal_evaluation = SignalEvaluator(asset).evaluate(
+            raw_signal, ohlcv, position_signal
+        )
     except ValueError:
         signal_evaluation = None  # Insufficient data — proceeds without IC
-
-    threshold = float(params.get("signal_threshold", 0.0))
-    position_signal = PositionSignalConstructor().build(raw_signal, threshold=threshold)
 
     result = VectorizedBacktester(
         asset=asset,
@@ -148,25 +156,22 @@ with st.sidebar:
     if strategy == "ema_crossover":
         params["fast_period"] = st.slider("Fast EMA period", 5, 100, 50)
         params["slow_period"] = st.slider("Slow EMA period", 50, 500, 200)
-        params["signal_threshold"] = st.number_input(
-            "Signal threshold (flat zone)", 0.0, 200.0, 0.0
-        )
     elif strategy == "momentum":
         params["lookback_period"] = st.slider("Lookback period (bars)", 5, 60, 20)
         params["z_score_window"] = st.slider("Z-score window (bars)", 20, 126, 63)
-        params["signal_threshold"] = st.number_input(
-            "Signal threshold", 0.0, 2.0, 0.5, step=0.1
+        params["entry_threshold"] = st.number_input(
+            "Opens beyond this z-score", 0.0, 3.0, 0.5, step=0.1
+        )
+        params["exit_threshold"] = st.number_input(
+            "Closes at this z-score", 0.0, 3.0, 0.0, step=0.1
         )
     elif strategy == "rsi_reversion":
         params["period"] = st.slider("RSI period", 5, 30, 14)
-        params["signal_threshold"] = st.number_input(
-            "Signal threshold", 0.0, 1.0, 0.0, step=0.05
-        )
+        params["oversold_threshold"] = st.slider("Oversold level", 10.0, 45.0, 30.0)
+        params["overbought_threshold"] = st.slider("Overbought level", 55.0, 90.0, 70.0)
+        params["exit_level"] = st.slider("Exit level", 10.0, 50.0, 50.0)
     elif strategy == "donchian_breakout":
         params["channel_period"] = st.slider("Channel period (bars)", 5, 60, 20)
-        params["signal_threshold"] = st.number_input(
-            "Signal threshold", 0.0, 1.0, 0.0, step=0.05
-        )
 
     st.divider()
     run_button = st.button("Run Backtest", type="primary")
@@ -184,16 +189,21 @@ with desc_col:
         ),
         "momentum": (
             f"**Momentum (trend-following)** — Z-scored {params.get('lookback_period', 20)}-bar "
-            "rate of change. Positive momentum implies continued price appreciation."
+            f"rate of change. Long above {params.get('entry_threshold', 0.5):g}, short below "
+            f"{-params.get('entry_threshold', 0.5):g}, closed at "
+            f"{params.get('exit_threshold', 0.0):g}."
         ),
         "rsi_reversion": (
-            f"**RSI Reversion (mean-reversion)** — Generates a long signal when RSI({params.get('period', 14)}) "
-            "indicates oversold conditions (RSI < 50), short when overbought. "
+            f"**RSI Reversion (mean-reversion)**: Long when RSI({params.get('period', 14)}) is "
+            f"under {params.get('oversold_threshold', 30.0):g}, short when it is over "
+            f"{params.get('overbought_threshold', 70.0):g}, closed at "
+            f"{params.get('exit_level', 50.0):g} (mirrored for a short). "
             "Raw signal = -(RSI - 50) / 50, bounded in [-1, +1]."
         ),
         "donchian_breakout": (
             f"**Donchian Breakout** — Position based on close price relative to "
-            f"{params.get('channel_period', 20)}-bar high/low channel midpoint. "
+            f"{params.get('channel_period', 20)}-bar high/low channel: long above the channel, "
+            "short below it, closed at its midpoint. "
             "Channel computed on prior bars to avoid look-ahead bias per ADR-002."
         ),
     }

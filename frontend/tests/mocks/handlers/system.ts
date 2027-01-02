@@ -37,7 +37,11 @@ export const systemHandlers = [
       ohlc_violations: 0,
       large_gap_flags: 1,
       data_health: 'ok',
-      anomalies: [],
+      flagged_anomalies: 1,
+      duplicate_dates: 0,
+      close_outside_range: 3,
+      anomalies: ['1 day(s) with a move of more than 15% (1 from a positive price)'],
+      notes: ['2 day(s) without volume', '3 close(s) outside the traded range'],
     })
   }),
 
