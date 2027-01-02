@@ -12,6 +12,7 @@
     "test:e2e": "playwright test --grep-invert @slow",
     "test:e2e:full": "playwright test",
     "test:e2e:report": "playwright show-report",
+    "test:truth": "playwright test -c tests/truth/playwright.config.ts",
     "typecheck": "tsc --noEmit",
     "lint": "eslint src tests --max-warnings 0"
   },

@@ -46,6 +46,7 @@ export function Sparkline({
   const padding = 1
 
   // SVG coordinate system: y=0 is TOP. Invert so high values go up.
+  // eslint-disable-next-line no-restricted-syntax -- place of a point in the cell, not a return
   const toY = (v: number) => height - padding - ((v - min) / range) * (height - padding * 2)
   const toX = (i: number) => (i / (values.length - 1)) * width
 
