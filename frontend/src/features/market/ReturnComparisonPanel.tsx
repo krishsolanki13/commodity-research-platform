@@ -1,60 +1,50 @@
+/**
+ * ReturnComparisonPanel: the return of every market since the start of the range.
+ *
+ * The returns come from the server, each market on its own trading days. Holidays differ, so the
+ * chart has a time axis and every point carries its date.
+ */
 import { useEffect, useMemo, useRef } from 'react'
-import { useUniverseOhlcv, ASSET_NAMES } from '@/api/hooks/useUniverseOhlcv'
+import { useCumulativeReturns } from '@/api/hooks/useCumulativeReturns'
 import { ChartFrame, useChartFrame } from '@/components/charts/ChartFrame'
 import { echarts, type ECharts } from '@/lib/echarts-setup'
 import { useChartTheme, type EChartsTheme } from '@/lib/chart-theme'
+import { CHART_MARKETS } from '@/lib/commodity'
 import type { RangePreset } from '@/lib/date-range'
+import { fmt, fmtDate } from '@/lib/fmt'
+import { datedPoints } from '@/lib/series'
+import type { components } from '@/api/schema'
 
-const DISPLAY_NAMES = ['Gold', 'Silver', 'Copper', 'WTI', 'Brent', 'Nat Gas']
-
-function toIsoDate(epoch: number): string {
-  return new Date(epoch).toISOString().slice(0, 10)
-}
+type CumulativeReturnsResponse = components['schemas']['CumulativeReturnsResponse']
 
 interface ReturnComparisonPanelProps {
   range: RangePreset
 }
 
 interface ReturnComparisonInnerProps {
-  range: RangePreset
+  returns: CumulativeReturnsResponse | undefined
   theme: EChartsTheme
 }
 
-function ReturnComparisonInner({ range, theme }: ReturnComparisonInnerProps) {
-  const results = useUniverseOhlcv(range)
+function ReturnComparisonInner({ returns, theme }: ReturnComparisonInnerProps) {
   const divRef = useRef<HTMLDivElement>(null)
   const chartRef = useRef<ECharts | null>(null)
   const ctx = useChartFrame()
 
-  const { series, dates } = useMemo(() => {
-    const dates: string[] = []
-    const series = ASSET_NAMES.map((_, idx) => {
-      const ohlcv = results[idx]?.data
-      if (!ohlcv || ohlcv.data.columns.close.length === 0) {
-        return { name: DISPLAY_NAMES[idx], data: [] as (number | null)[] }
-      }
-      const closes = ohlcv.data.columns.close
-      const indexDates = ohlcv.data.index.map(toIsoDate)
-      if (idx === 0) dates.push(...indexDates)
-
-      const base = closes.find((v) => v !== null)
-      if (base === null || base === undefined || base === 0) {
-        return { name: DISPLAY_NAMES[idx], data: closes.map(() => null) }
-      }
-
-      const normalized = closes.map((v) =>
-        v !== null ? parseFloat(((v / base - 1) * 100).toFixed(4)) : null
-      )
-      return { name: DISPLAY_NAMES[idx], data: normalized }
-    })
-    return { series, dates }
-  }, [results])
-
-  const isLoading = results.some((r) => r.isLoading)
-  const isEmpty = series.every((s) => s.data.length === 0)
+  const series = useMemo(
+    () =>
+      CHART_MARKETS.flatMap(({ name, label }, idx) => {
+        const values = returns?.series[name]
+        return values && values.index.length > 0
+          ? [{ name: label, color: idx, data: datedPoints(values) }]
+          : []
+      }),
+    [returns]
+  )
+  const isEmpty = series.length === 0
 
   useEffect(() => {
-    if (!divRef.current || isLoading || isEmpty) return
+    if (!divRef.current || isEmpty) return
 
     const chart = echarts.init(divRef.current, null, { renderer: 'canvas' })
     chartRef.current = chart
@@ -65,11 +55,11 @@ function ReturnComparisonInner({ range, theme }: ReturnComparisonInnerProps) {
       backgroundColor: 'transparent',
       grid: { top: 32, right: 16, bottom: 40, left: 56 },
       xAxis: {
-        type: 'category',
-        data: dates,
+        type: 'time',
         axisLabel: {
           fontSize: 10,
-          rotate: 0,
+          hideOverlap: true,
+          formatter: (v: number) => fmtDate(v),
           color: theme.secondaryText,
           fontFamily: theme.monoFont,
         },
@@ -80,7 +70,7 @@ function ReturnComparisonInner({ range, theme }: ReturnComparisonInnerProps) {
           fontSize: 10,
           color: theme.secondaryText,
           fontFamily: theme.monoFont,
-          formatter: (v: number) => `${v > 0 ? '+' : ''}${v.toFixed(1)}%`,
+          formatter: (v: number) => fmt.percent(v),
         },
         splitLine: { lineStyle: { color: theme.gridlineColor } },
       },
@@ -96,21 +86,14 @@ function ReturnComparisonInner({ range, theme }: ReturnComparisonInnerProps) {
         formatter: (params: unknown) => {
           const items = params as Array<{
             seriesName: string
-            value: number | null
-            color: string
-            dataIndex: number
+            value: [number, number | null]
+            marker?: string
           }>
-          const date = dates[items[0]?.dataIndex ?? 0] ?? ''
-          const lines = items
-            .filter((p) => p.value !== null && p.value !== undefined)
-            .map(
-              (p) =>
-                `<span style="color:${p.color}">●</span> ${p.seriesName}: ${
-                  p.value !== null ? `${p.value > 0 ? '+' : ''}${p.value.toFixed(2)}%` : '—'
-                }`
-            )
-            .join('<br/>')
-          return `${date}<br/>${lines}`
+          const lines = items.map(({ marker, seriesName, value: [date, value] }) => {
+            const shown = value === null ? '\u2014' : fmt.percent(value)
+            return `${marker ?? ''}${seriesName}: ${shown} on ${fmtDate(date)}`
+          })
+          return lines.join('<br/>')
         },
       },
       legend: {
@@ -121,14 +104,14 @@ function ReturnComparisonInner({ range, theme }: ReturnComparisonInnerProps) {
           fontFamily: theme.monoFont,
         },
       },
-      series: series.map((s, idx) => ({
+      series: series.map((s) => ({
         name: s.name,
         type: 'line',
         data: s.data,
         connectNulls: false,
         showSymbol: false,
         lineStyle: { width: 1.5 },
-        color: theme.seriesPalette[idx] ?? theme.amber,
+        color: theme.seriesPalette[s.color] ?? theme.amber,
       })),
     })
 
@@ -139,9 +122,9 @@ function ReturnComparisonInner({ range, theme }: ReturnComparisonInnerProps) {
       globalThis.removeEventListener('resize', handleResize)
       chart.dispose()
     }
-  }, [series, dates, theme, ctx, isLoading, isEmpty])
+  }, [series, theme, ctx, isEmpty])
 
-  if (isEmpty && !isLoading) {
+  if (isEmpty) {
     return (
       <div className="flex h-full items-center justify-center text-xs text-text-secondary">
         No price data for this range.
@@ -154,12 +137,11 @@ function ReturnComparisonInner({ range, theme }: ReturnComparisonInnerProps) {
 
 export function ReturnComparisonPanel({ range }: ReturnComparisonPanelProps) {
   const theme = useChartTheme()
-  const results = useUniverseOhlcv(range)
-  const isLoading = results.some((r) => r.isLoading)
+  const { data, isLoading } = useCumulativeReturns(range)
 
   return (
     <ChartFrame title="Returns" height={280} loading={isLoading}>
-      <ReturnComparisonInner range={range} theme={theme} />
+      <ReturnComparisonInner returns={data} theme={theme} />
     </ChartFrame>
   )
 }

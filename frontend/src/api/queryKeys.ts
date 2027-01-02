@@ -29,6 +29,8 @@ export const qk = {
     ['assets', asset, 'summary', { from, to }] as const,
   returnDistribution: (asset: string, from: string, to: string) =>
     ['assets', asset, 'return-distribution', { from, to }] as const,
+  cumulativeReturns: (from: string, to: string) =>
+    ['assets', 'cumulative-returns', { from, to }] as const,
 
   indicators: () => ['indicators'] as const,
   strategies: () => ['strategies'] as const,

@@ -3,7 +3,6 @@
  *
  * Layout: two-pane (equity 65% + drawdown 20%) or single-pane (no drawdown prop).
  * Drawdown yAxis: max: 0 — forces 0 at the TOP of the pane so depth reads downward.
- * Compare mode: normalises all series to 0% at their first data point.
  *
  * CRITICAL: connectNulls: false on ALL series — gaps, never interpolation.
  *
@@ -15,15 +14,11 @@ import { echarts } from '@/lib/echarts-setup'
 import { ChartFrame, useChartFrame } from '@/components/charts/ChartFrame'
 import { useChartTheme, type EChartsTheme } from '@/lib/chart-theme'
 import { fmt, fmtDate } from '@/lib/fmt'
+import { valuesOn } from '@/lib/series'
 import type { ApiClientError } from '@/api/client'
 import type { components } from '@/api/schema'
 
 type ColumnarSeries = components['schemas']['ColumnarSeries']
-
-export interface NamedSeries {
-  name: string
-  equity: ColumnarSeries
-}
 
 // ---------------------------------------------------------------------------
 // Props
@@ -33,7 +28,6 @@ interface EquityCurveChartInnerProps {
   equity: ColumnarSeries
   drawdown?: ColumnarSeries
   baseline?: number
-  compare?: NamedSeries[]
   theme: EChartsTheme
 }
 
@@ -41,7 +35,6 @@ interface EquityCurveChartProps {
   equity: ColumnarSeries
   drawdown?: ColumnarSeries
   baseline?: number
-  compare?: NamedSeries[]
   // ChartFrame passthrough
   title?: string
   height?: number | string
@@ -55,13 +48,7 @@ interface EquityCurveChartProps {
 // Inner component
 // ---------------------------------------------------------------------------
 
-function EquityCurveChartInner({
-  equity,
-  drawdown,
-  baseline,
-  compare,
-  theme,
-}: EquityCurveChartInnerProps) {
+function EquityCurveChartInner({ equity, drawdown, baseline, theme }: EquityCurveChartInnerProps) {
   const divRef = useRef<HTMLDivElement>(null)
   const chartRef = useRef<ECharts | null>(null)
   const ctx = useChartFrame()
@@ -73,8 +60,7 @@ function EquityCurveChartInner({
     chartRef.current = chart
     ctx?.onChartReady(chart)
 
-    const isCompare = compare && compare.length > 0
-    const showDrawdown = !isCompare && !!drawdown
+    const showDrawdown = !!drawdown
     const eqCols = equity.columns as Record<string, (number | null)[]>
     const eqValues = eqCols['value'] ?? []
     const eqIndex = equity.index
@@ -148,21 +134,19 @@ function EquityCurveChartInner({
     const equityYAxis = {
       gridIndex: 0,
       // Autoscale to data range so small equity moves are visible (not flat at $1M).
-      min: isCompare ? undefined : ('dataMin' as const),
-      max: isCompare ? undefined : ('dataMax' as const),
-      boundaryGap: isCompare ? undefined : ([0, '10%'] as [number, string]),
+      min: 'dataMin' as const,
+      max: 'dataMax' as const,
+      boundaryGap: [0, '10%'] as [number, string],
       axisLabel: {
         color: theme.secondaryText,
         fontFamily: theme.monoFont,
         fontSize: 11,
-        formatter: isCompare
-          ? (v: number) => `${v.toFixed(1)}%`
-          : (v: number) =>
-              v >= 1_000_000
-                ? `$${(v / 1_000_000).toFixed(2)}M`
-                : v >= 1_000
-                  ? `$${(v / 1_000).toFixed(0)}k`
-                  : `$${v}`,
+        formatter: (v: number) =>
+          v >= 1_000_000
+            ? `$${(v / 1_000_000).toFixed(2)}M`
+            : v >= 1_000
+              ? `$${(v / 1_000).toFixed(0)}k`
+              : `$${v}`,
       },
       splitLine: { lineStyle: { color: theme.gridlineColor } },
     }
@@ -197,66 +181,27 @@ function EquityCurveChartInner({
     // ---------------------------------------------------------------------------
     // Series
     // ---------------------------------------------------------------------------
-    let equitySeries
-
-    if (isCompare) {
-      // Normalise equity to % return from first data point
-      const firstEq = eqValues.find((v) => v != null) ?? 1
-      const normEqData = eqValues.map((v) => (v != null ? (v / firstEq - 1) * 100 : null))
-      equitySeries = {
-        type: 'line' as const,
-        name: 'Current',
-        xAxisIndex: 0,
-        yAxisIndex: 0,
-        data: normEqData,
-        connectNulls: false, // ← null gap policy
-        lineStyle: { color: theme.amber, width: 1.5 },
-        itemStyle: { color: theme.amber },
-        symbol: 'none',
-      }
-    } else {
-      equitySeries = {
-        type: 'line' as const,
-        name: 'Equity',
-        xAxisIndex: 0,
-        yAxisIndex: 0,
-        data: eqValues,
-        connectNulls: false, // ← null gap policy
-        lineStyle: { color: theme.amber, width: 1.5 },
-        itemStyle: { color: theme.amber },
-        symbol: 'none',
-        markLine:
-          baseline != null
-            ? {
-                silent: true,
-                symbol: 'none',
-                label: { show: false },
-                lineStyle: { type: 'dotted', color: theme.secondaryText, width: 1 },
-                data: [{ yAxis: baseline }],
-              }
-            : undefined,
-      }
+    const equitySeries = {
+      type: 'line' as const,
+      name: 'Equity',
+      xAxisIndex: 0,
+      yAxisIndex: 0,
+      data: eqValues,
+      connectNulls: false, // null gap policy
+      lineStyle: { color: theme.amber, width: 1.5 },
+      itemStyle: { color: theme.amber },
+      symbol: 'none',
+      markLine:
+        baseline != null
+          ? {
+              silent: true,
+              symbol: 'none',
+              label: { show: false },
+              lineStyle: { type: 'dotted', color: theme.secondaryText, width: 1 },
+              data: [{ yAxis: baseline }],
+            }
+          : undefined,
     }
-
-    const compareSeries = isCompare
-      ? compare.map((ns, idx) => {
-          const cols = ns.equity.columns as Record<string, (number | null)[]>
-          const vals = cols['value'] ?? []
-          const firstVal = vals.find((v) => v != null) ?? 1
-          const normData = vals.map((v) => (v != null ? (v / firstVal - 1) * 100 : null))
-          return {
-            type: 'line' as const,
-            name: ns.name,
-            xAxisIndex: 0,
-            yAxisIndex: 0,
-            data: normData,
-            connectNulls: false, // ← null gap policy
-            lineStyle: { color: theme.seriesPalette[idx % 6], width: 1.5 },
-            itemStyle: { color: theme.seriesPalette[idx % 6] },
-            symbol: 'none',
-          }
-        })
-      : []
 
     const drawdownSeries = showDrawdown
       ? [
@@ -265,8 +210,8 @@ function EquityCurveChartInner({
             name: 'Drawdown',
             xAxisIndex: 1,
             yAxisIndex: 1,
-            data: (drawdown.columns as Record<string, (number | null)[]>)['value'] ?? [],
-            connectNulls: false, // ← null gap policy
+            data: valuesOn(eqIndex, drawdown, 'value'),
+            connectNulls: false, // null gap policy
             lineStyle: { color: theme.loss, width: 1 },
             itemStyle: { color: theme.loss },
             symbol: 'none',
@@ -322,18 +267,6 @@ function EquityCurveChartInner({
             marker?: string
           }>
 
-          if (isCompare) {
-            const axisRaw = items[0]?.axisValue ?? items[0]?.name
-            const axisMs = typeof axisRaw === 'number' ? axisRaw : Number(axisRaw)
-            const date = Number.isFinite(axisMs) ? fmtDate(axisMs) : String(axisRaw ?? '')
-            const lines = items.map((p) => {
-              const raw = Array.isArray(p.value) ? p.value[1] : p.value
-              const num = Number(raw ?? 0)
-              return `${p.marker ?? ''}${p.seriesName}: ${num.toFixed(2)}%`
-            })
-            return [date, ...lines].join('<br/>')
-          }
-
           const equityParam = items.find((p) => p.seriesName === 'Equity')
           const ddParam = items.find((p) => p.seriesName === 'Drawdown')
           const dateRaw =
@@ -358,14 +291,8 @@ function EquityCurveChartInner({
           return [date, equity, dd].filter(Boolean).join('<br/>')
         },
       },
-      legend: isCompare
-        ? {
-            top: 0,
-            textStyle: { color: theme.secondaryText, fontFamily: theme.monoFont, fontSize: 11 },
-          }
-        : undefined,
       dataZoom,
-      series: [equitySeries, ...compareSeries, ...drawdownSeries],
+      series: [equitySeries, ...drawdownSeries],
     })
 
     const handleResize = () => chart.resize()
@@ -375,7 +302,7 @@ function EquityCurveChartInner({
       globalThis.removeEventListener('resize', handleResize)
       chart.dispose()
     }
-  }, [equity, drawdown, baseline, compare, theme, ctx])
+  }, [equity, drawdown, baseline, theme, ctx])
 
   return <div ref={divRef} style={{ width: '100%', height: '100%' }} />
 }
@@ -388,7 +315,6 @@ export function EquityCurveChart({
   equity,
   drawdown,
   baseline,
-  compare,
   title,
   height = 480,
   loading,
@@ -411,7 +337,6 @@ export function EquityCurveChart({
         equity={equity}
         drawdown={drawdown}
         baseline={baseline}
-        compare={compare}
         theme={theme}
       />
     </ChartFrame>

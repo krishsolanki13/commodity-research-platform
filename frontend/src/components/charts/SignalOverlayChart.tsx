@@ -24,6 +24,7 @@ import { echarts } from '@/lib/echarts-setup'
 import { ChartFrame, useChartFrame } from '@/components/charts/ChartFrame'
 import { useChartTheme, type EChartsTheme } from '@/lib/chart-theme'
 import { fmtDate } from '@/lib/fmt'
+import { valuesOn } from '@/lib/series'
 import type { ApiClientError } from '@/api/client'
 import type { components } from '@/api/schema'
 type ColumnarSeries = components['schemas']['ColumnarSeries']
@@ -38,13 +39,6 @@ function isPriceOhlcv(series: ColumnarSeries | null | undefined): boolean {
     Array.isArray(cols.low) &&
     Array.isArray(cols.close)
   )
-}
-
-/** Values of a series on the given dates, null where the series has none. */
-function valuesOn(dates: number[], series: ColumnarSeries, column: string): (number | null)[] {
-  const values = series.columns[column] ?? []
-  const byDate = new Map(series.index.map((date, i) => [date, values[i] ?? null]))
-  return dates.map((date) => byDate.get(date) ?? null)
 }
 
 /** A value between two gaps gets a dot, because a line of one point is not visible. */

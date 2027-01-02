@@ -77,14 +77,12 @@ export function AssetPricePanel({
 
   const featureResults = { ema_20: ema20, ema_50: ema50, sma_200: sma200 }
 
-  // OverlayData = { spec: FeatureSpecResponse, values: (number|null)[] }
   const overlays: OverlayData[] = PRESETS.filter((p) => activePresets.has(p.key)).flatMap((p) => {
     const result = featureResults[p.key]
     if (!result.data) return []
     const spec = result.data.specs[0]
     if (!spec) return []
-    const values = result.data.columns.columns[spec.column_name] ?? []
-    return [{ spec, values }]
+    return [{ spec, series: result.data.columns }]
   })
 
   function togglePreset(key: PresetKey) {

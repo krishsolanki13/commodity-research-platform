@@ -41,6 +41,38 @@ describe('MarketOverviewScreen', () => {
     expect(screen.getByRole('button', { name: 'Reload from disk' })).toBeInTheDocument()
   })
 
+  // Input: a falling gold and a rising silver. Before, the small chart of a row was taken by the
+  // position of the row in another list, and the charts of four markets were swapped.
+  it('draws the small chart of a row from the prices of its own market', async () => {
+    const falling = Array.from({ length: 20 }, (_, i) => 2000 - i)
+    const rising = Array.from({ length: 20 }, (_, i) => 20 + i)
+    const { gold, silver } = universeFixture.summaries
+    server.use(
+      http.get('http://localhost:8000/api/assets', () =>
+        HttpResponse.json({
+          ...universeFixture,
+          summaries: {
+            ...universeFixture.summaries,
+            gold: { ...gold, closes_20d: falling },
+            silver: { ...silver, closes_20d: rising },
+          },
+        })
+      )
+    )
+    render(<MarketOverviewScreen />, { wrapper: Wrapper })
+    const heights = async (market: string) => {
+      const row = (await screen.findByText(market)).closest('tr')!
+      const line = row.querySelector('svg polyline, svg path')!
+      const numbers = (line.getAttribute('points') ?? line.getAttribute('d'))!.match(/-?[\d.]+/g)!
+      return { first: Number(numbers[1]), last: Number(numbers[numbers.length - 1]) }
+    }
+    // The vertical axis of the picture points down
+    const goldLine = await heights('Gold')
+    const silverLine = await heights('Silver')
+    expect(goldLine.last).toBeGreaterThan(goldLine.first)
+    expect(silverLine.last).toBeLessThan(silverLine.first)
+  })
+
   it('renders loading state before data arrives', () => {
     render(<MarketOverviewScreen />, { wrapper: Wrapper })
     // Something renders immediately (shell/skeleton) before data

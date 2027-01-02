@@ -10,6 +10,8 @@
  *   - Price yAxis: min: null (NEVER min: 0 — WTI went to -$37.63 in 2020)
  *   - All line series: connectNulls: false (gaps, never interpolation)
  *   - Candlestick data order: [open, close, low, high] per ECharts convention
+ *   - The prices can be thinned for drawing. An overlay has a value on every bar, so it is
+ *     joined to the prices by date
  *
  * Does NOT: fetch data, store filter/zoom state, compute indicators.
  */
@@ -19,6 +21,7 @@ import { echarts } from '@/lib/echarts-setup'
 import { ChartFrame, useChartFrame } from '@/components/charts/ChartFrame'
 import { useChartTheme, type EChartsTheme } from '@/lib/chart-theme'
 import { fmtDate } from '@/lib/fmt'
+import { valuesOn } from '@/lib/series'
 import type { ApiClientError } from '@/api/client'
 import type { components } from '@/api/schema'
 
@@ -33,7 +36,7 @@ type FeatureSpecResponse = components['schemas']['FeatureSpecResponse']
 
 export interface OverlayData {
   spec: FeatureSpecResponse
-  values: (number | null)[]
+  series: ColumnarSeries // holds spec.column_name, on its own dates
 }
 
 export interface DateMarker {
@@ -92,23 +95,21 @@ function PriceChartInner({ ohlcv, overlays, markers, volume, style, theme }: Pri
     const vol = cols['volume'] ?? []
     const index = ohlcv.index
 
-    // Candlestick: filter bars where any OHLC value is null
     // ECharts candlestick data order: [open, close, low, high]
+    // A date without prices keeps its place, or the later candles would move to earlier dates
     const candleData =
       style === 'candle'
-        ? (index
-            .map((_t, i) => {
-              const o = open[i]
-              const c = close[i]
-              const l = low[i]
-              const h = high[i]
-              if (o == null || c == null || l == null || h == null) return null
-              return [o, c, l, h]
-            })
-            .filter(Boolean) as number[][])
+        ? index.map((_t, i) => {
+            const o = open[i]
+            const c = close[i]
+            const l = low[i]
+            const h = high[i]
+            if (o == null || c == null || l == null || h == null) return '-'
+            return [o, c, l, h]
+          })
         : []
 
-    if (style === 'candle' && candleData.length === 0) return
+    if (style === 'candle' && candleData.every((candle) => candle === '-')) return
     if (style === 'line' && !close.some((v) => v != null)) return
 
     const chart = echarts.init(divRef.current, null, { renderer: 'canvas' })
@@ -263,7 +264,7 @@ function PriceChartInner({ ohlcv, overlays, markers, volume, style, theme }: Pri
       name: overlay.spec.column_name,
       xAxisIndex: 0,
       yAxisIndex: 0,
-      data: overlay.values,
+      data: valuesOn(index, overlay.series, overlay.spec.column_name),
       connectNulls: false, // ← null gap policy
       lineStyle: { color: theme.seriesPalette[idx % 6], width: 1 },
       itemStyle: { color: theme.seriesPalette[idx % 6] },

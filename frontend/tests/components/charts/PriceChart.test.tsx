@@ -71,13 +71,68 @@ describe('PriceChart', () => {
         asset: 'gold',
         computed_at: '2026-01-01T00:00:00Z',
       },
-      values: [1900.0, 1905.0, 1908.0, 1910.0, 1915.0],
+      series: {
+        index: goldOhlcv.index,
+        columns: { ema_50: [1900.0, 1905.0, 1908.0, 1910.0, 1915.0] },
+      },
     }
     expect(() =>
       render(<PriceChart ohlcv={goldOhlcv} overlays={[overlay]} height={300} />, {
         wrapper: Wrapper,
       })
     ).not.toThrow()
+  })
+
+  // Input: 4,256 daily prices thinned to every other bar, and an EMA on all 4,256 bars. Before, the
+  // first 2,128 EMA values were drawn under the 2,128 prices, so the line ended in the middle of
+  // the history at today's date.
+  it('draws an overlay on its own dates when the prices are thinned', () => {
+    const day = 86_400_000
+    const allDays = Array.from({ length: 4256 }, (_, i) => i * day)
+    const drawnDays = allDays.filter((_, i) => i % 2 === 1)
+    const prices = drawnDays.map((date) => date / day)
+    const ohlcv = {
+      index: drawnDays,
+      columns: { open: prices, high: prices, low: prices, close: prices, volume: prices },
+    }
+    const spec = {
+      indicator_name: 'ema',
+      params: { period: 50 },
+      column_name: 'ema_50',
+      asset: 'gold',
+      computed_at: '2026-01-01T00:00:00Z',
+    }
+    const series = { index: allDays, columns: { ema_50: allDays.map((date) => date / day) } }
+    mockChartInstance.setOption.mockClear()
+    render(<PriceChart ohlcv={ohlcv} overlays={[{ spec, series }]} />, { wrapper: Wrapper })
+
+    const option = mockChartInstance.setOption.mock.calls.at(-1)![0] as {
+      series: { name?: string; data: (number | null)[] }[]
+    }
+    const overlay = option.series.find((s) => s.name?.toLowerCase().includes('ema'))
+    // The value of the EMA is the number of its bar, and so is the price
+    expect(overlay?.data).toEqual(prices)
+    expect(overlay?.data.at(-1)).toBe(4255)
+  })
+
+  // Input: three days, the middle one without prices. Before, it was dropped and the last candle
+  // moved to the middle day.
+  it('keeps the place of a day without prices', () => {
+    const value = [70, null, 72]
+    const ohlcv = {
+      index: [0, 86_400_000, 172_800_000],
+      columns: { open: value, high: value, low: value, close: value, volume: [1, null, 1] },
+    }
+    mockChartInstance.setOption.mockClear()
+    render(<PriceChart ohlcv={ohlcv} />, { wrapper: Wrapper })
+    const option = mockChartInstance.setOption.mock.calls.at(-1)![0] as {
+      series: { type: string; data: unknown[] }[]
+    }
+    expect(option.series.find((s) => s.type === 'candlestick')?.data).toEqual([
+      [70, 70, 70, 70],
+      '-',
+      [72, 72, 72, 72],
+    ])
   })
 
   it('volume series is named Volume', () => {

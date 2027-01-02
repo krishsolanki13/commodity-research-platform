@@ -48,19 +48,4 @@ describe('EquityCurveChart', () => {
       )
     ).not.toThrow()
   })
-
-  it('renders compare mode with two series without errors', () => {
-    const compareFixture = {
-      name: 'EMA 20/100 Gold',
-      equity: {
-        index: equityFixture.index,
-        columns: { value: [1000000, 1002000, 1001000, 1008000] },
-      },
-    }
-    expect(() =>
-      render(<EquityCurveChart equity={equityFixture} compare={[compareFixture]} height={300} />, {
-        wrapper: Wrapper,
-      })
-    ).not.toThrow()
-  })
 })
